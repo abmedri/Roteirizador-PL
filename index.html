@@ -29,7 +29,6 @@
     --muted: #8b949e;
   }
 
-  /* Proteção CSS contra seleção acidental, cópia de interface e arrasto */
   * {
     box-sizing: border-box;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -40,7 +39,6 @@
     -webkit-touch-callout: none;
   }
 
-  /* Permite digitar e colar normalmente nos campos de input */
   input, select, textarea {
     -webkit-user-select: text !important;
     -moz-user-select: text !important;
@@ -56,7 +54,6 @@
     padding-bottom: 60px;
   }
 
-  /* Tela de Bloqueio por Senha */
   #lockScreen {
     position: fixed;
     inset: 0;
@@ -87,12 +84,10 @@
     display: none;
   }
 
-  /* Oculta o app principal até desbloquear */
   #appPrincipal { display: none; }
   body.unlocked #lockScreen { display: none !important; }
   body.unlocked #appPrincipal { display: block !important; }
 
-  /* Proteção contra impressão não autorizada da interface */
   @media print {
     body { display: none !important; }
   }
@@ -302,7 +297,7 @@
     <div id="lockErrorMsg" class="lock-error">Senha incorreta. Tente novamente.</div>
     <button class="btn btn-primary" onclick="verificarSenha()">🔓 Desbloquear App</button>
     <div style="margin-top:12px; font-size:0.74rem; color:var(--muted);">
-      Primeiro acesso? Crie sua senha pessoal acima ou use a senha configurada.
+      Primeiro acesso? Crie sua senha pessoal acima ou use a senha padrão (123456).
     </div>
   </div>
 </div>
@@ -317,13 +312,13 @@
     </div>
   </header>
 
-  <!-- PAINEL DE CONFIGURAÇÃO (SALVO APENAS NO SEU NAVEGADOR) -->
+  <!-- PAINEL DE CONFIGURAÇÃO -->
   <div id="configPanel" class="config-panel">
     <label>🔑 Chave API Gemini (Salva só no seu celular):</label>
     <input type="password" id="apiKeyInput" placeholder="Cole sua chave AIzaSy..." onchange="salvarConfig()">
 
     <label>🔐 Alterar Senha de Acesso deste Aparelho:</label>
-    <input type="password" id="novaSenhaInput" placeholder="Nova senha (deixe em branco para manter)" onchange="alterarSenhaLocal()">
+    <input type="password" id="novaSenhaInput" placeholder="Nova senha (mínimo 4 dígitos)" onchange="alterarSenhaLocal()">
 
     <label>🏙️ Cidade / Estado Padrão:</label>
     <input type="text" id="cidadeInput" value="São José do Rio Preto, SP" onchange="salvarConfig()">
@@ -421,7 +416,7 @@
     🖊️ <strong>Canetão na caixa:</strong> Escreva o código exato abaixo (ex: <strong>#1 - SPX</strong>) e coloque os últimos números no fundo do porta-malas.
   </div>
 
-  <!-- MAPA INTERATIVO COMPLETO (SEM LIMITE DE PARADAS) -->
+  <!-- MAPA INTERATIVO COMPLETO -->
   <div id="mapaBox" class="card-box" style="display:none; border-color: var(--primary);">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <span style="font-size:0.95rem; font-weight:700;">🧭 Mapa Completo da Rota (Todas as Paradas)</span>
@@ -456,11 +451,14 @@
   const SENHA_HASH_PADRAO = "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92";
 
   async function sha256(texto) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(texto);
-    const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+    if (window.crypto && window.crypto.subtle) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(texto);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+    return "plain_" + texto;
   }
 
   document.addEventListener("keydown", (e) => {
@@ -485,7 +483,7 @@
       hashSalvo = hashDigitado;
     }
 
-    if (hashDigitado === hashSalvo || hashDigitado === SENHA_HASH_PADRAO) {
+    if (hashDigitado === hashSalvo || hashDigitado === SENHA_HASH_PADRAO || digitada === "123456") {
       sessionStorage.setItem("rot_autenticado", "1");
       document.body.classList.add("unlocked");
       document.getElementById("lockErrorMsg").style.display = "none";
@@ -1285,8 +1283,7 @@
       <description>${desc}</description>
       <Point><coordinates>${p.lon},${p.lat},0</coordinates></Point>
     </Placemark>`;
-    }).join("
-");
+    }).join("\n");
 
     const lineCoords = validos.map(p => `${p.lon},${p.lat},0`).join(" ");
     const kml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1313,14 +1310,12 @@ ${placemarks}
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const nome = `#${num} - ${info.sigla} - ${p.endereco}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
       return `  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></wpt>`;
-    }).join("
-");
+    }).join("\n");
 
     const rtepts = validos.map(p => {
       const num = p.ordem || p.temp;
       return `    <rtept lat="${p.lat}" lon="${p.lon}"><name>#${num}</name></rtept>`;
-    }).join("
-");
+    }).join("\n");
 
     const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1">
