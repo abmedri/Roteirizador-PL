@@ -1497,6 +1497,13 @@ ${placemarks}
       return `  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></wpt>`;
     }).join("\n");
 
+    const rtepts = validos.map(p => {
+      const num = p.ordem || p.temp;
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const nome = `#${num} - ${info.sigla} - ${p.endereco}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `    <rtept lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></rtept>`;
+    }).join("\n");
+
     const pontosRota = (pontoPartidaUsado && pontoPartidaUsado.lat) ? [pontoPartidaUsado, ...validos] : validos;
     let trkpts = "";
 
@@ -1512,6 +1519,10 @@ ${placemarks}
     const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1">
 ${wpts}
+  <rte>
+    <name>Paradas em Ordem</name>
+${rtepts}
+  </rte>
   <trk>
     <name>Rota Completa pelas Ruas</name>
     <trkseg>
