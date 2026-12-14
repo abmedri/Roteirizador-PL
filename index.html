@@ -232,6 +232,24 @@
   .metric-val { font-size: 1.15rem; font-weight: 800; color: #56d364; }
   .metric-lbl { font-size: 0.72rem; color: var(--muted); font-weight: 600; margin-top: 2px; }
 
+  /* CALCULADORA POR NOTA FISCAL */
+  .nf-calc-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 11px;
+    margin-bottom: 10px;
+  }
+  .nf-calc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #79c0ff;
+    margin-bottom: 8px;
+  }
+
   /* RESULTADO DIRETO NA TELA PRINCIPAL */
   .quick-profit-box {
     display: none;
@@ -565,10 +583,28 @@
     </div>
     <div class="summary-tags" id="resumoPlataformas">Nenhum pacote carregado ainda.</div>
 
+    <!-- CALCULADORA OPCIONAL POR NOTA FISCAL -->
+    <div class="nf-calc-box">
+      <div class="nf-calc-header">
+        <span>🧾 Calcular por Nota Fiscal (Opcional)</span>
+        <button type="button" class="icon-btn" style="padding:3px 7px; font-size:0.72rem;" onclick="usarQtdParadasComoNotas()">Usar qtd. paradas</button>
+      </div>
+      <div class="fin-grid-2" style="margin-bottom:0;">
+        <div>
+          <label>📦 Qtd. de Notas:</label>
+          <input type="number" id="qtdNotasInput" step="1" min="0" placeholder="Ex: 50" style="margin-bottom:0;" oninput="calcularTotalPorNotas()">
+        </div>
+        <div>
+          <label>💲 Valor por Nota (R$):</label>
+          <input type="number" id="valorPorNotaInput" step="0.01" min="0" value="4.00" style="margin-bottom:0;" oninput="calcularTotalPorNotas()">
+        </div>
+      </div>
+    </div>
+
     <div class="fin-grid-2" style="margin-bottom:4px;">
       <div>
         <label>💵 Valor Pago pela Rota (R$):</label>
-        <input type="number" id="valorRotaInput" step="0.01" placeholder="Ex: 180.00" oninput="salvarValorRotaAtual()">
+        <input type="number" id="valorRotaInput" step="0.01" placeholder="Ex: 200.00" oninput="salvarValorRotaAtual()">
       </div>
       <div>
         <label>🍔 Gasto Extra Hoje (R$):</label>
@@ -763,6 +799,8 @@
     document.getElementById("custoFixoMensalInput").value = localStorage.getItem("rot_custo_fixo") || "476";
     document.getElementById("valorRotaInput").value = localStorage.getItem("rot_valor_rota_atual") || "";
     document.getElementById("gastoExtraRotaInput").value = localStorage.getItem("rot_extra_rota_atual") || "0";
+    document.getElementById("qtdNotasInput").value = localStorage.getItem("rot_qtd_notas_atual") || "";
+    document.getElementById("valorPorNotaInput").value = localStorage.getItem("rot_valor_por_nota") || "4.00";
 
     if (!localStorage.getItem("rot_apikey")) {
       document.getElementById("configPanel").classList.add("open");
@@ -795,6 +833,31 @@
     localStorage.setItem("rot_custo_fixo", document.getElementById("custoFixoMensalInput").value || "476");
     atualizarPainelMetricas();
     atualizarPainelFinanceiro();
+  }
+
+  function calcularTotalPorNotas() {
+    const qtd = parseFloat(document.getElementById("qtdNotasInput").value);
+    const valNota = parseFloat(document.getElementById("valorPorNotaInput").value);
+    localStorage.setItem("rot_qtd_notas_atual", document.getElementById("qtdNotasInput").value);
+    localStorage.setItem("rot_valor_por_nota", document.getElementById("valorPorNotaInput").value || "4.00");
+
+    if (!isNaN(qtd) && qtd >= 0 && !isNaN(valNota) && valNota >= 0) {
+      const total = (qtd * valNota).toFixed(2);
+      document.getElementById("valorRotaInput").value = total;
+      salvarValorRotaAtual();
+    } else if (document.getElementById("qtdNotasInput").value === "") {
+      document.getElementById("valorRotaInput").value = "";
+      salvarValorRotaAtual();
+    }
+  }
+
+  function usarQtdParadasComoNotas() {
+    if (pacotes.length === 0) {
+      alert("Importe ou adicione as paradas primeiro.");
+      return;
+    }
+    document.getElementById("qtdNotasInput").value = pacotes.length;
+    calcularTotalPorNotas();
   }
 
   function salvarValorRotaAtual() {
@@ -869,6 +932,7 @@
     const valorDigitado = parseFloat(document.getElementById("valorRotaInput").value);
     const ganho = !isNaN(valorDigitado) ? valorDigitado : +(km * metaKm).toFixed(2);
     const extra = parseFloat(document.getElementById("gastoExtraRotaInput").value) || 0;
+    const qtdNotas = parseInt(document.getElementById("qtdNotasInput").value) || pacotes.length;
 
     const agora = new Date();
     const mesAno = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}`;
@@ -880,7 +944,7 @@
       id: Date.now(),
       mesAno,
       dataFmt,
-      pacotesQtd: pacotes.length,
+      pacotesQtd: qtdNotas,
       km,
       ganho,
       custoVar,
@@ -890,7 +954,7 @@
 
     localStorage.setItem("rot_fin_registros", JSON.stringify(registrosFinanceiros));
     atualizarPainelFinanceiro();
-    alert(`✅ Rota salva no relatório diário e mensal!\nData: ${dataFmt}\nKM: ${km.toFixed(1)} km | Líquido: ${formatarMoeda(liquido)}`);
+    alert(`✅ Rota salva no relatório diário e mensal!\nData: ${dataFmt}\nNotas/Paradas: ${qtdNotas} | KM: ${km.toFixed(1)} km\nLíquido: ${formatarMoeda(liquido)}`);
   }
 
   function removerRegistroFin(id) {
@@ -943,7 +1007,7 @@
         return `
           <div class="fin-history-item">
             <div>
-              <strong>${r.dataFmt}</strong> • ${r.km.toFixed(1).replace(".", ",")} km (${r.pacotesQtd || "-"} pct)<br>
+              <strong>${r.dataFmt}</strong> • ${r.km.toFixed(1).replace(".", ",")} km (${r.pacotesQtd || "-"} NF)<br>
               <span style="color:var(--muted); font-size:0.74rem;">Bruto: ${formatarMoeda(r.ganho)} | Custos: ${formatarMoeda(r.custoVar + r.extra)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
@@ -965,7 +1029,7 @@
     const linhas = registrosFinanceiros.map(r => ({
       "Data": r.dataFmt,
       "Mês/Ano": r.mesAno,
-      "Pacotes": r.pacotesQtd || 0,
+      "Notas / Pacotes": r.pacotesQtd || 0,
       "KM Rodados": +r.km.toFixed(1),
       "Ganho Bruto (R$)": +r.ganho.toFixed(2),
       "Custo Veículo (R$)": +r.custoVar.toFixed(2),
