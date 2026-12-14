@@ -113,6 +113,11 @@
     font-weight: 600;
     cursor: pointer;
   }
+  .icon-btn.active-fin {
+    background: rgba(46, 160, 67, 0.2);
+    border-color: var(--primary);
+    color: #56d364;
+  }
   .config-panel {
     display: none;
     background: var(--surface);
@@ -123,7 +128,7 @@
   }
   .config-panel.open { display: block; }
   label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
-  input[type="text"], input[type="password"], select {
+  input[type="text"], input[type="password"], input[type="number"], select {
     width: 100%;
     background: var(--bg);
     color: var(--text);
@@ -226,6 +231,66 @@
   .metric-box { display: flex; flex-direction: column; }
   .metric-val { font-size: 1.15rem; font-weight: 800; color: #56d364; }
   .metric-lbl { font-size: 0.72rem; color: var(--muted); font-weight: 600; margin-top: 2px; }
+
+  /* RESULTADO DIRETO NA TELA PRINCIPAL */
+  .quick-profit-box {
+    display: none;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 12px;
+    margin-top: 10px;
+  }
+  .quick-profit-box.visible { display: block; }
+  .qp-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.82rem;
+    margin-bottom: 4px;
+  }
+  .qp-badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+  }
+  .badge-ok { background: rgba(46, 160, 67, 0.2); color: #56d364; border: 1px solid rgba(46, 160, 67, 0.4); }
+  .badge-warn { background: rgba(210, 153, 34, 0.2); color: #e3b341; border: 1px solid rgba(210, 153, 34, 0.4); }
+  .badge-bad { background: rgba(218, 54, 51, 0.2); color: #ff7b72; border: 1px solid rgba(218, 54, 51, 0.4); }
+
+  /* MÓDULO FINANCEIRO */
+  .fin-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .fin-kpi {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    text-align: center;
+  }
+  .fin-kpi-title { font-size: 0.72rem; color: var(--muted); font-weight: 600; }
+  .fin-kpi-val { font-size: 1.12rem; font-weight: 800; margin-top: 3px; }
+  .val-pos { color: #56d364; }
+  .val-neg { color: #ff7b72; }
+  .val-neu { color: #79c0ff; }
+  .fin-history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    margin-bottom: 6px;
+    font-size: 0.82rem;
+  }
+
   .tip-banner {
     background: rgba(210, 153, 34, 0.15);
     border: 1px solid rgba(210, 153, 34, 0.4);
@@ -333,6 +398,7 @@
   <header>
     <h1>📦 Roteirizador Pro</h1>
     <div class="header-actions">
+      <button id="btnToggleFin" class="icon-btn" onclick="toggleFinanceiro()">📊 Relatórios</button>
       <button class="icon-btn" onclick="toggleConfig()">⚙️ Config</button>
       <button class="icon-btn" onclick="bloquearApp()" title="Bloquear tela">🔒</button>
     </div>
@@ -352,7 +418,75 @@
     <label>🏠 Ponto de Partida Fixo (Galpão ou Casa):</label>
     <input type="text" id="saidaInput" value="Centro, São José do Rio Preto, SP" onchange="salvarConfig()">
 
+    <hr style="border:0; border-top:1px solid var(--border); margin:12px 0;">
+    <div style="font-size:0.86rem; font-weight:700; color:#56d364; margin-bottom:10px;">💰 Parâmetros da Meta (Ford Ka / Fiorino)</div>
+
+    <div class="fin-grid-2">
+      <div>
+        <label>🎯 Meta Bruta por KM (R$):</label>
+        <input type="number" id="metaPorKmInput" step="0.10" value="2.00" onchange="salvarConfig()">
+      </div>
+      <div>
+        <label>⛽ Custo Veículo/KM (R$):</label>
+        <input type="number" id="custoPorKmInput" step="0.01" value="0.70" onchange="salvarConfig()">
+      </div>
+    </div>
+    <label>📅 Custos Fixos Mensais (Seguro + IPVA + MEI em R$):</label>
+    <input type="number" id="custoFixoMensalInput" step="1" value="476" onchange="salvarConfig()">
+    <div style="font-size:0.73rem; color:var(--muted); margin-top:-6px; margin-bottom:12px;">
+      Base padrão: R$ 0,70/km (R$ 0,52 combustível + R$ 0,18 manutenção/pneus) e R$ 476/mês fixos.
+    </div>
+
     <button class="btn btn-accent" onclick="toggleConfig()">✅ Salvar e Fechar</button>
+  </div>
+
+  <!-- PAINEL DE RELATÓRIOS DIÁRIO E MENSAL -->
+  <div id="financeiroPanel" class="card-box" style="display:none; border-color: var(--primary);">
+    <div class="summary-header" style="margin-bottom:10px;">
+      <span class="summary-title">📊 Relatório Diário & Mensal</span>
+      <button class="icon-btn" style="padding:4px 8px; font-size:0.75rem;" onclick="toggleFinanceiro()">✕ Fechar</button>
+    </div>
+
+    <div style="font-size:0.76rem; color:var(--muted); margin-bottom:10px; line-height:1.4;">
+      💾 <strong>Salvo automático:</strong> Todos os dias registrados ficam gravados na memória deste aparelho e podem ser exportados em <strong>Excel (.xlsx)</strong> ou <strong>Backup (.json)</strong> a qualquer momento.
+    </div>
+
+    <!-- RESUMO MENSAL -->
+    <div style="font-size:0.78rem; color:var(--muted); font-weight:700; margin:6px 0;">📅 ACUMULADO DO MÊS (<span id="finMesAtualNome"></span>)</div>
+    <div class="fin-grid-2">
+      <div class="fin-kpi">
+        <div class="fin-kpi-title">Bruto Acumulado Mês</div>
+        <div class="fin-kpi-val val-neu" id="finMesBruto">R$ 0,00</div>
+      </div>
+      <div class="fin-kpi">
+        <div class="fin-kpi-title">Custos (KM + Fixos)</div>
+        <div class="fin-kpi-val val-neg" id="finMesCustos">R$ 0,00</div>
+      </div>
+      <div class="fin-kpi">
+        <div class="fin-kpi-title">Média Real por KM</div>
+        <div class="fin-kpi-val" id="finMesMediaKm">R$ 0,00/km</div>
+      </div>
+      <div class="fin-kpi">
+        <div class="fin-kpi-title">Saldo Livre (Lucro/Perda)</div>
+        <div class="fin-kpi-val val-pos" id="finMesSaldo">R$ 0,00</div>
+      </div>
+    </div>
+
+    <!-- EXPORTAR E BACKUP -->
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:12px;">
+      <button class="btn btn-accent" style="font-size:0.8rem; padding:9px;" onclick="exportarRelatorioExcel()">📥 Baixar Relatório Excel</button>
+      <button class="btn" style="background:var(--surface-2); color:var(--text); border:1px solid var(--border); font-size:0.8rem; padding:9px;" onclick="exportarBackupJSON()">💾 Backup Dados (.json)</button>
+    </div>
+    <div style="margin-bottom:12px; text-align:center;">
+      <label for="inputRestoreBackup" style="display:inline-block; color:#79c0ff; font-size:0.76rem; cursor:pointer; text-decoration:underline; margin:0;">
+        📂 Restaurar Backup (.json) de outro aparelho
+      </label>
+      <input type="file" id="inputRestoreBackup" accept=".json,application/json" onchange="restaurarBackupJSON(this.files)">
+    </div>
+
+    <!-- HISTÓRICO DE DIAS DO MÊS -->
+    <div style="font-size:0.78rem; color:var(--muted); font-weight:700; margin-bottom:6px;">📆 DIAS REGISTRADOS NO MÊS</div>
+    <div id="finHistoricoLista"></div>
   </div>
 
   <!-- SELETOR DE PLATAFORMA -->
@@ -423,14 +557,26 @@
     <button class="btn btn-accent" onclick="adicionarManual()">➕ Adicionar Parada</button>
   </div>
 
-  <!-- RESUMO E OTIMIZAÇÃO -->
+  <!-- RESUMO, VALOR DA ROTA E OTIMIZAÇÃO -->
   <div class="card-box">
     <div class="summary-header">
       <span class="summary-title" id="totalCargaTexto">📋 Carga Total: 0 pacotes</span>
       <button class="icon-btn" style="color:#ff7b72; border-color:#da3633; padding:4px 8px; font-size:0.75rem;" onclick="limparTudo()">🗑️ Limpar</button>
     </div>
     <div class="summary-tags" id="resumoPlataformas">Nenhum pacote carregado ainda.</div>
-    <label style="margin-top:8px;">🚩 Ponto de Partida da Rota:</label>
+
+    <div class="fin-grid-2" style="margin-bottom:4px;">
+      <div>
+        <label>💵 Valor Pago pela Rota (R$):</label>
+        <input type="number" id="valorRotaInput" step="0.01" placeholder="Ex: 180.00" oninput="salvarValorRotaAtual()">
+      </div>
+      <div>
+        <label>🍔 Gasto Extra Hoje (R$):</label>
+        <input type="number" id="gastoExtraRotaInput" step="0.01" value="0" placeholder="Ex: 20.00" oninput="salvarValorRotaAtual()">
+      </div>
+    </div>
+
+    <label>🚩 Ponto de Partida da Rota:</label>
     <select id="origemTipoSelect" style="margin-bottom:10px;">
       <option value="GPS">📍 Sair da minha localização atual (GPS)</option>
       <option value="FIXO">🏠 Sair do endereço fixo (Configurações)</option>
@@ -450,8 +596,28 @@
       </div>
       <div style="width:1px; height:32px; background:var(--border);"></div>
       <div class="metric-box">
-        <span class="metric-val" id="metricParadasRest">0</span>
-        <span class="metric-lbl">Restantes</span>
+        <span class="metric-val" id="metricMetaRota">R$ 0</span>
+        <span class="metric-lbl" id="metricMetaLbl">Meta R$ 2,00/km</span>
+      </div>
+    </div>
+
+    <!-- RESULTADO DIRETO DO LUCRO OU PERDA DA ROTA -->
+    <div id="quickProfitBox" class="quick-profit-box">
+      <div class="qp-row">
+        <span style="color:var(--muted);">Valor da Rota Informado:</span>
+        <strong id="qpReceitaVal" class="val-neu">R$ 0,00</strong>
+      </div>
+      <div class="qp-row">
+        <span style="color:var(--muted);">Custo Operacional (KM + Extra):</span>
+        <strong id="qpCustoVal" class="val-neg">-R$ 0,00</strong>
+      </div>
+      <div class="qp-row" style="border-top:1px solid var(--border); padding-top:6px; margin-top:4px; font-size:0.95rem;">
+        <strong>Lucro / Perda Líquida:</strong>
+        <strong id="qpLiquidoVal" class="val-pos">R$ 0,00</strong>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+        <span id="qpStatusBadge" class="qp-badge badge-ok">R$ 0,00/km</span>
+        <button class="icon-btn" style="background:var(--primary); color:#fff; border:none; padding:6px 10px; font-size:0.78rem;" onclick="salvarRotaNoRelatorioDiario()">💾 Salvar no Dia</button>
       </div>
     </div>
   </div>
@@ -576,6 +742,7 @@
   let pacotes = JSON.parse(localStorage.getItem("rot_pacotes") || "[]");
   let excelRowsCache = [];
   let metricasRotaCache = JSON.parse(localStorage.getItem("rot_metricas") || "null");
+  let registrosFinanceiros = JSON.parse(localStorage.getItem("rot_fin_registros") || "[]");
 
   window.onload = () => {
     if (!localStorage.getItem("rot_senha_hash")) {
@@ -591,20 +758,254 @@
     document.getElementById("apiKeyInput").value = localStorage.getItem("rot_apikey") || "";
     document.getElementById("cidadeInput").value = localStorage.getItem("rot_cidade") || "São José do Rio Preto, SP";
     document.getElementById("saidaInput").value = localStorage.getItem("rot_saida") || "Centro, São José do Rio Preto, SP";
+    document.getElementById("metaPorKmInput").value = localStorage.getItem("rot_meta_km") || "2.00";
+    document.getElementById("custoPorKmInput").value = localStorage.getItem("rot_custo_km") || "0.70";
+    document.getElementById("custoFixoMensalInput").value = localStorage.getItem("rot_custo_fixo") || "476";
+    document.getElementById("valorRotaInput").value = localStorage.getItem("rot_valor_rota_atual") || "";
+    document.getElementById("gastoExtraRotaInput").value = localStorage.getItem("rot_extra_rota_atual") || "0";
+
     if (!localStorage.getItem("rot_apikey")) {
       document.getElementById("configPanel").classList.add("open");
     }
     renderizarLista();
+    atualizarPainelFinanceiro();
   }
 
   function toggleConfig() {
     document.getElementById("configPanel").classList.toggle("open");
   }
 
+  function toggleFinanceiro() {
+    const panel = document.getElementById("financeiroPanel");
+    const btn = document.getElementById("btnToggleFin");
+    const abrindo = panel.style.display === "none";
+    panel.style.display = abrindo ? "block" : "none";
+    btn.classList.toggle("active-fin", abrindo);
+    if (abrindo) {
+      atualizarPainelFinanceiro();
+    }
+  }
+
   function salvarConfig() {
     localStorage.setItem("rot_apikey", document.getElementById("apiKeyInput").value.trim());
     localStorage.setItem("rot_cidade", document.getElementById("cidadeInput").value.trim());
     localStorage.setItem("rot_saida", document.getElementById("saidaInput").value.trim());
+    localStorage.setItem("rot_meta_km", document.getElementById("metaPorKmInput").value || "2.00");
+    localStorage.setItem("rot_custo_km", document.getElementById("custoPorKmInput").value || "0.70");
+    localStorage.setItem("rot_custo_fixo", document.getElementById("custoFixoMensalInput").value || "476");
+    atualizarPainelMetricas();
+    atualizarPainelFinanceiro();
+  }
+
+  function salvarValorRotaAtual() {
+    localStorage.setItem("rot_valor_rota_atual", document.getElementById("valorRotaInput").value);
+    localStorage.setItem("rot_extra_rota_atual", document.getElementById("gastoExtraRotaInput").value);
+    atualizarCalculoDiretoRota();
+  }
+
+  function getParametrosFinanceiros() {
+    return {
+      metaKm: parseFloat(document.getElementById("metaPorKmInput")?.value || localStorage.getItem("rot_meta_km") || "2.00") || 2.00,
+      custoKm: parseFloat(document.getElementById("custoPorKmInput")?.value || localStorage.getItem("rot_custo_km") || "0.70") || 0.70,
+      custoFixoMensal: parseFloat(document.getElementById("custoFixoMensalInput")?.value || localStorage.getItem("rot_custo_fixo") || "476") || 476
+    };
+  }
+
+  function formatarMoeda(valor) {
+    const sinal = valor < 0 ? "-" : "";
+    return sinal + "R$ " + Math.abs(valor).toFixed(2).replace(".", ",");
+  }
+
+  function atualizarCalculoDiretoRota() {
+    const box = document.getElementById("quickProfitBox");
+    const { metaKm, custoKm } = getParametrosFinanceiros();
+    const km = (metricasRotaCache && metricasRotaCache.kmTotal) ? metricasRotaCache.kmTotal : 0;
+    const valorInformado = parseFloat(document.getElementById("valorRotaInput").value);
+    const extra = parseFloat(document.getElementById("gastoExtraRotaInput").value) || 0;
+
+    if (km <= 0 || pacotes.length === 0) {
+      box.classList.remove("visible");
+      return;
+    }
+
+    const receita = !isNaN(valorInformado) ? valorInformado : (km * metaKm);
+    const custoTotal = (km * custoKm) + extra;
+    const liquido = receita - custoTotal;
+    const ganhoPorKm = receita / km;
+
+    document.getElementById("qpReceitaVal").innerText = !isNaN(valorInformado)
+      ? formatarMoeda(receita)
+      : `${formatarMoeda(receita)} (Meta)`;
+    document.getElementById("qpCustoVal").innerText = "-" + formatarMoeda(custoTotal);
+
+    const liqEl = document.getElementById("qpLiquidoVal");
+    liqEl.innerText = formatarMoeda(liquido);
+    liqEl.className = liquido >= 0 ? "val-pos" : "val-neg";
+
+    const badge = document.getElementById("qpStatusBadge");
+    const kmRateStr = formatarMoeda(ganhoPorKm) + "/km";
+    if (liquido < 0) {
+      badge.className = "qp-badge badge-bad";
+      badge.innerText = `⚠️ Prejuízo (${kmRateStr})`;
+    } else if (ganhoPorKm >= metaKm) {
+      badge.className = "qp-badge badge-ok";
+      badge.innerText = `✅ Acima da meta (${kmRateStr})`;
+    } else {
+      badge.className = "qp-badge badge-warn";
+      badge.innerText = `⚡ Abaixo da meta (${kmRateStr})`;
+    }
+
+    box.classList.add("visible");
+  }
+
+  function salvarRotaNoRelatorioDiario() {
+    const { metaKm, custoKm } = getParametrosFinanceiros();
+    const km = (metricasRotaCache && metricasRotaCache.kmTotal) ? metricasRotaCache.kmTotal : 0;
+    if (km <= 0) {
+      alert("Calcule a rota primeiro para registrar os KM e o ganho.");
+      return;
+    }
+
+    const valorDigitado = parseFloat(document.getElementById("valorRotaInput").value);
+    const ganho = !isNaN(valorDigitado) ? valorDigitado : +(km * metaKm).toFixed(2);
+    const extra = parseFloat(document.getElementById("gastoExtraRotaInput").value) || 0;
+
+    const agora = new Date();
+    const mesAno = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}`;
+    const dataFmt = `${String(agora.getDate()).padStart(2, "0")}/${String(agora.getMonth() + 1).padStart(2, "0")}/${agora.getFullYear()}`;
+    const custoVar = km * custoKm;
+    const liquido = ganho - custoVar - extra;
+
+    registrosFinanceiros.unshift({
+      id: Date.now(),
+      mesAno,
+      dataFmt,
+      pacotesQtd: pacotes.length,
+      km,
+      ganho,
+      custoVar,
+      extra,
+      liquido
+    });
+
+    localStorage.setItem("rot_fin_registros", JSON.stringify(registrosFinanceiros));
+    atualizarPainelFinanceiro();
+    alert(`✅ Rota salva no relatório diário e mensal!\nData: ${dataFmt}\nKM: ${km.toFixed(1)} km | Líquido: ${formatarMoeda(liquido)}`);
+  }
+
+  function removerRegistroFin(id) {
+    if (!confirm("Remover este lançamento financeiro?")) return;
+    registrosFinanceiros = registrosFinanceiros.filter(r => r.id !== id);
+    localStorage.setItem("rot_fin_registros", JSON.stringify(registrosFinanceiros));
+    atualizarPainelFinanceiro();
+  }
+
+  function atualizarPainelFinanceiro() {
+    const { metaKm, custoFixoMensal } = getParametrosFinanceiros();
+
+    const agora = new Date();
+    const mesAnoAtual = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}`;
+    const nomesMeses = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+    document.getElementById("finMesAtualNome").innerText = `${nomesMeses[agora.getMonth()]}/${agora.getFullYear()}`;
+
+    const doMes = registrosFinanceiros.filter(r => r.mesAno === mesAnoAtual);
+    let somaBruto = 0;
+    let somaKm = 0;
+    let somaCustosVar = 0;
+
+    doMes.forEach(r => {
+      somaBruto += r.ganho;
+      somaKm += r.km;
+      somaCustosVar += (r.custoVar + r.extra);
+    });
+
+    const custoTotalMes = somaCustosVar + (doMes.length > 0 ? custoFixoMensal : 0);
+    const saldoLivreMes = somaBruto - custoTotalMes;
+    const mediaKmMes = somaKm > 0 ? (somaBruto / somaKm) : 0;
+
+    document.getElementById("finMesBruto").innerText = formatarMoeda(somaBruto);
+    document.getElementById("finMesCustos").innerText = formatarMoeda(custoTotalMes);
+
+    const mediaEl = document.getElementById("finMesMediaKm");
+    mediaEl.innerText = formatarMoeda(mediaKmMes) + "/km";
+    mediaEl.className = "fin-kpi-val " + (mediaKmMes >= metaKm ? "val-pos" : (somaKm > 0 ? "val-neg" : "val-neu"));
+
+    const saldoEl = document.getElementById("finMesSaldo");
+    saldoEl.innerText = formatarMoeda(saldoLivreMes);
+    saldoEl.className = "fin-kpi-val " + (saldoLivreMes >= 0 ? "val-pos" : "val-neg");
+
+    const histDiv = document.getElementById("finHistoricoLista");
+    if (doMes.length === 0) {
+      histDiv.innerHTML = `<div style="font-size:0.75rem; color:var(--muted); text-align:center; padding:8px 0;">Nenhum fechamento salvo neste mês ainda. Calcule uma rota e toque em "💾 Salvar no Dia".</div>`;
+    } else {
+      histDiv.innerHTML = doMes.map(r => {
+        const cor = r.liquido >= 0 ? "val-pos" : "val-neg";
+        return `
+          <div class="fin-history-item">
+            <div>
+              <strong>${r.dataFmt}</strong> • ${r.km.toFixed(1).replace(".", ",")} km (${r.pacotesQtd || "-"} pct)<br>
+              <span style="color:var(--muted); font-size:0.74rem;">Bruto: ${formatarMoeda(r.ganho)} | Custos: ${formatarMoeda(r.custoVar + r.extra)}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <strong class="${cor}">${formatarMoeda(r.liquido)}</strong>
+              <button onclick="removerRegistroFin(${r.id})" style="background:none; border:none; color:#8b949e; cursor:pointer;">✕</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
+  function exportarRelatorioExcel() {
+    if (registrosFinanceiros.length === 0) {
+      alert("Ainda não há dias salvos para exportar.");
+      return;
+    }
+
+    const linhas = registrosFinanceiros.map(r => ({
+      "Data": r.dataFmt,
+      "Mês/Ano": r.mesAno,
+      "Pacotes": r.pacotesQtd || 0,
+      "KM Rodados": +r.km.toFixed(1),
+      "Ganho Bruto (R$)": +r.ganho.toFixed(2),
+      "Custo Veículo (R$)": +r.custoVar.toFixed(2),
+      "Gastos Extras (R$)": +r.extra.toFixed(2),
+      "Lucro / Perda Líquida (R$)": +r.liquido.toFixed(2),
+      "Média por KM (R$)": r.km > 0 ? +(r.ganho / r.km).toFixed(2) : 0
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(linhas);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Relatorio_Entregas");
+    XLSX.writeFile(wb, "relatorio_ganhos_entregas.xlsx");
+  }
+
+  function exportarBackupJSON() {
+    const backup = {
+      versao: 1,
+      exportadoEm: new Date().toISOString(),
+      config: getParametrosFinanceiros(),
+      registros: registrosFinanceiros
+    };
+    baixarArquivoTexto(JSON.stringify(backup, null, 2), "backup_financeiro_roteirizador.json", "application/json");
+  }
+
+  async function restaurarBackupJSON(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const texto = await fileList[0].text();
+      const dados = JSON.parse(texto);
+      if (!dados.registros || !Array.isArray(dados.registros)) {
+        alert("Arquivo de backup inválido.");
+        return;
+      }
+      registrosFinanceiros = dados.registros;
+      localStorage.setItem("rot_fin_registros", JSON.stringify(registrosFinanceiros));
+      atualizarPainelFinanceiro();
+      alert(`✅ Backup restaurado! ${registrosFinanceiros.length} registro(s) carregado(s).`);
+    } catch (e) {
+      alert("Erro ao ler arquivo de backup: " + e.message);
+    }
   }
 
   function salvarPacotes() {
@@ -1175,6 +1576,7 @@
       document.getElementById("rotasGeraisBox").style.display = "none";
       document.getElementById("mapaBox").style.display = "none";
       document.getElementById("routeMetricsBox").classList.remove("visible");
+      document.getElementById("quickProfitBox").classList.remove("visible");
       renderizarLista();
     }
   }
@@ -1182,23 +1584,28 @@
   function atualizarPainelMetricas() {
     const box = document.getElementById("routeMetricsBox");
     const badgeMapa = document.getElementById("mapaKmBadge");
-    const pendentes = pacotes.filter(p => !p.entregue);
+    const { metaKm } = getParametrosFinanceiros();
 
     if (!metricasRotaCache || pacotes.length === 0) {
       box.classList.remove("visible");
+      document.getElementById("quickProfitBox").classList.remove("visible");
       if (badgeMapa) badgeMapa.innerText = "";
       return;
     }
 
     const kmFormatado = metricasRotaCache.kmTotal.toFixed(1).replace(".", ",") + " km";
+    const metaTotalRota = metricasRotaCache.kmTotal * metaKm;
     document.getElementById("metricKmTotal").innerText = kmFormatado;
     document.getElementById("metricKmTipo").innerText = metricasRotaCache.exato ? "Distância Ruas" : "Distância Estim.";
     document.getElementById("metricTempoTotal").innerText = formatarTempo(metricasRotaCache.minutosTotal);
-    document.getElementById("metricParadasRest").innerText = `${pendentes.length}/${pacotes.length}`;
+    document.getElementById("metricMetaRota").innerText = "R$ " + metaTotalRota.toFixed(0);
+    document.getElementById("metricMetaLbl").innerText = `Meta R$ ${metaKm.toFixed(2).replace(".", ",")}/km`;
     box.classList.add("visible");
 
+    atualizarCalculoDiretoRota();
+
     if (badgeMapa) {
-      badgeMapa.innerText = `• ${kmFormatado} (${formatarTempo(metricasRotaCache.minutosTotal)})`;
+      badgeMapa.innerText = `• ${kmFormatado} • Meta R$ ${metaTotalRota.toFixed(2).replace(".", ",")}`;
     }
   }
 
