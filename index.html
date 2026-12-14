@@ -346,6 +346,24 @@
     font-weight: 700;
     margin-bottom: 8px;
   }
+  .biz-tag {
+    display: inline-block;
+    background: rgba(210, 153, 34, 0.18);
+    color: #e3b341;
+    border: 1px solid rgba(210, 153, 34, 0.45);
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    margin-bottom: 8px;
+    margin-left: 4px;
+  }
+  .biz-late-warn {
+    color: #ff7b72;
+    font-size: 0.75rem;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
   .gps-warning { color: #ff7b72; font-size: 0.75rem; font-weight: 600; margin-bottom: 8px; }
   .nav-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .nav-btn {
@@ -617,6 +635,13 @@
       <option value="GPS">📍 Sair da minha localização atual (GPS)</option>
       <option value="FIXO">🏠 Sair do endereço fixo (Configurações)</option>
     </select>
+
+    <label>🧭 Critério de Otimização da Rota:</label>
+    <select id="modoRotaSelect" style="margin-bottom:10px;">
+      <option value="DISTANCIA" selected>📏 Menor Distância / Menor KM (Padrão)</option>
+      <option value="COMERCIAL">🏢 Priorizar Comércios / Fábricas Primeiro</option>
+    </select>
+
     <button class="btn btn-primary" onclick="calcularMelhorRota()">🚀 UNIFICAR E CALCULAR MELHOR ROTA</button>
 
     <!-- PAINEL DE QUILOMETRAGEM E TEMPO TOTAL -->
@@ -1178,13 +1203,54 @@
       .trim();
   }
 
+  function formatarOpeningHoursOSM(oh) {
+    if (!oh) return "";
+    return oh
+      .replace(/Mo-Fr/gi, "Seg-Sex")
+      .replace(/Mo-Sa/gi, "Seg-Sáb")
+      .replace(/Mo-Su/gi, "Seg-Dom")
+      .replace(/Sa/gi, "Sáb")
+      .replace(/Su/gi, "Dom")
+      .replace(/off/gi, "Fechado");
+  }
+
+  function detectarComercioPorTexto(texto) {
+    if (!texto) return false;
+    return /\b(ltda|s\/a|s\.a|me\b|epp\b|eireli|com[eé]rcio|comercial|ind[uú]stria|f[aá]brica|cl[ií]nica|consult[oó]rio|hospital|laborat[oó]rio|farm[aá]cia|drogaria|loja|magazine|mercado|supermercado|padaria|restaurante|lanchonete|oficina|auto\s*pe[cç]as|construtora|engenharia|escrit[oó]rio|escola|col[eé]gio|faculdade|igreja|hotel|pousada|academia|sal[aã]o|barbearia|pet\s*shop|distribuidora|transportadora|dep[oó]sito|armaz[eé]m|almoxarifado)\b/i.test(texto);
+  }
+
+  function extrairHorarioTexto(texto) {
+    if (!texto) return "";
+    const mFaixa = texto.match(/(\d{1,2}[:h]\d{0,2}\s*(?:[àa]|-|ate|até)\s*\d{1,2}[:h]\d{0,2})/i);
+    if (mFaixa) return mFaixa[1].replace(/\s+/g, " ").trim();
+    const mAte = texto.match(/(?:recebimento|entrega|funciona|aberto)?\s*(?:at[eé]|as|às)\s*(\d{1,2}[:h]\d{0,2})/i);
+    if (mAte) return "Até " + mAte[1].trim();
+    if (/hor[aá]rio\s+comercial/i.test(texto)) return "Horário comercial (08h-18h)";
+    return "";
+  }
+
   async function consultarNominatim(query) {
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(query)}`;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&countrycodes=br&q=${encodeURIComponent(query)}`;
       const res = await fetch(url, { headers: { "Accept-Language": "pt-BR" } });
       const data = await res.json();
       if (data && data.length > 0) {
-        return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+        const item = data[0];
+        const ext = item.extratags || {};
+        const isCommercialOSM = Boolean(
+          ext.shop || ext.office || ext.industrial || ext.craft ||
+          (ext.amenity && !["parking", "bench", "waste_basket", "fountain"].includes(ext.amenity)) ||
+          ["shop", "office", "amenity", "industrial", "craft"].includes(item.class)
+        );
+        const horarioOSM = ext.opening_hours ? formatarOpeningHoursOSM(ext.opening_hours) : "";
+        const nomeLocalOSM = (item.namedetails && item.namedetails.name) ? item.namedetails.name : "";
+        return {
+          lat: parseFloat(item.lat),
+          lon: parseFloat(item.lon),
+          ehComercioOSM: isCommercialOSM,
+          horarioOSM: horarioOSM,
+          nomeLocalOSM: nomeLocalOSM
+        };
       }
     } catch (e) {}
     return null;
@@ -1213,16 +1279,16 @@
     if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
       await sleep(1050);
       res = await consultarNominatim(`${semNumero}, ${cidade}`);
-      if (res) return { ...res, precisao: "via" };
+      if (res) return { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
     }
 
     if (bairroNorm) {
       await sleep(1050);
       res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
-      if (res) return { ...res, precisao: "bairro" };
+      if (res) return { ...res, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
     }
 
-    return { lat: null, lon: null, precisao: "nenhuma" };
+    return { lat: null, lon: null, precisao: "nenhuma", ehComercioOSM: false, horarioOSM: "" };
   }
 
   async function adicionarListaExtraida(itens) {
@@ -1246,6 +1312,12 @@
         platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
       }
 
+      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(rua) || Boolean(gps.ehComercioOSM);
+      const horarioFinal = (item.horario_funcionamento || "").trim()
+        || extrairHorarioTexto(rua)
+        || gps.horarioOSM
+        || (ehComercioFinal ? "Horário comercial (08h–18h)" : "");
+
       pacotes.push({
         temp: pacotes.length + 1,
         plataforma: platFinal,
@@ -1255,6 +1327,8 @@
         lat: gps.lat,
         lon: gps.lon,
         precisaoGps: gps.precisao,
+        ehComercio: ehComercioFinal,
+        horarioFuncionamento: horarioFinal,
         ordem: null,
         entregue: false,
         kmTrecho: null
@@ -1275,10 +1349,11 @@
     REGRA DE PRIORIDADE DE ENDEREÇO:
     1) Verifique primeiro o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" ou qualquer campo marcado como "LOCAL DE ENTREGA". Se houver um endereço de entrega ali, USE ESSE ENDEREÇO e ignore o endereço de faturamento do quadro Destinatário.
     2) Caso não haja endereço diferente nas observações, extraia o endereço do DESTINATÁRIO (ignore sempre o emitente/remetente/galpão no topo).
+    Verifique também se o destinatário é empresa/comércio/clínica/fábrica/loja (eh_comercio: true/false) e extraia qualquer horário de funcionamento ou restrição de entrega mencionada (ex: "08:00-18:00" ou "Horário comercial").
     Se não houver cidade, use "${cidadePadrao}".
     Identifique a plataforma pela logo, transportadora ou código usando estritamente um destes nomes: "${listaPlats}".
     Retorne estritamente uma LISTA JSON:
-    [{"logradouro_numero": "Rua X, 123", "bairro": "Bairro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Mercado Livre"}]`;
+    [{"logradouro_numero": "Rua X, 123", "bairro": "Bairro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Mercado Livre", "eh_comercio": false, "horario_funcionamento": ""}]`;
 
     let totalAdicionados = 0;
     for (let i = 0; i < fileList.length; i++) {
@@ -1370,11 +1445,18 @@
 
       if (logradouroNumero) {
         const cidadeUf = (xMun && uf) ? `${xMun}, ${uf}` : cidadePadrao;
+        const nomeDest = getTag(destNode, "xNome");
+        const cnpjDest = getTag(destNode, "CNPJ") || getTag(entregaTag, "CNPJ");
+        const ehComercioXml = Boolean(cnpjDest) || detectarComercioPorTexto(nomeDest + " " + textoInfCpl);
+        const horarioXml = extrairHorarioTexto(textoInfCpl) || (ehComercioXml ? "Horário comercial (08h–18h)" : "");
+
         resultados.push({
           logradouro_numero: logradouroNumero,
           bairro: xBairro,
           cidade_uf: cidadeUf,
-          plataforma_detectada: platDetectada
+          plataforma_detectada: platDetectada,
+          eh_comercio: ehComercioXml,
+          horario_funcionamento: horarioXml
         });
       }
     }
@@ -1410,9 +1492,10 @@
         REGRA DE PRIORIDADE DE ENDEREÇO:
         1) Leia sempre o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" primeiro. Se houver menção a "LOCAL DE ENTREGA", "ENTREGAR EM" ou um endereço diferente do cadastro, USE ESSE ENDEREÇO DA OBSERVAÇÃO e descarte o endereço de faturamento do quadro Destinatário.
         2) Caso não exista endereço nas observações, use o endereço do quadro "DESTINATÁRIO / REMETENTE" (ignore sempre o emitente/remetente no topo da nota).
+        Verifique também se o destinatário é empresa/comércio/clínica/fábrica/loja pelo nome ou CNPJ (eh_comercio: true/false) e extraia qualquer horário de funcionamento ou janela de recebimento (ex: "08:00-18:00" ou "Horário comercial").
         Identifique a plataforma pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
         Retorne estritamente uma LISTA JSON:
-        [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee"}]`;
+        [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee", "eh_comercio": false, "horario_funcionamento": ""}]`;
 
         try {
           const b64 = await fileToBase64(file);
@@ -1606,45 +1689,62 @@
 
     mostrarStatus("🚀 Otimizando sequência das paradas...");
 
-    let naoVisitados = [...validos];
-    let rota = [];
-    let atual = partida;
+    const modoRota = document.getElementById("modoRotaSelect")?.value || "DISTANCIA";
 
-    while (naoVisitados.length > 0) {
-      let melhorIdx = 0;
-      let menorDist = Infinity;
-      for (let i = 0; i < naoVisitados.length; i++) {
-        const d = distanciaMetros(atual.lat, atual.lon, naoVisitados[i].lat, naoVisitados[i].lon);
-        if (d < menorDist) {
-          menorDist = d;
-          melhorIdx = i;
+    function otimizarSubGrupoTSP(pontosGrupo, pontoInicial) {
+      let naoVis = [...pontosGrupo];
+      let subRota = [];
+      let cur = pontoInicial;
+
+      while (naoVis.length > 0) {
+        let melhorIdx = 0;
+        let menorDist = Infinity;
+        for (let i = 0; i < naoVis.length; i++) {
+          const d = distanciaMetros(cur.lat, cur.lon, naoVis[i].lat, naoVis[i].lon);
+          if (d < menorDist) {
+            menorDist = d;
+            melhorIdx = i;
+          }
         }
+        const prox = naoVis.splice(melhorIdx, 1)[0];
+        subRota.push(prox);
+        cur = prox;
       }
-      const proximo = naoVisitados.splice(melhorIdx, 1)[0];
-      rota.push(proximo);
-      atual = proximo;
-    }
 
-    let melhorou = true;
-    while (melhorou && rota.length > 3) {
-      melhorou = false;
-      for (let i = 0; i < rota.length - 2; i++) {
-        for (let k = i + 2; k < rota.length; k++) {
-          const pA = i === 0 ? partida : rota[i - 1];
-          const pB = rota[i];
-          const pC = rota[k - 1];
-          const pD = rota[k];
+      let melhorou = true;
+      while (melhorou && subRota.length > 3) {
+        melhorou = false;
+        for (let i = 0; i < subRota.length - 2; i++) {
+          for (let k = i + 2; k < subRota.length; k++) {
+            const pA = i === 0 ? pontoInicial : subRota[i - 1];
+            const pB = subRota[i];
+            const pC = subRota[k - 1];
+            const pD = subRota[k];
 
-          const distAtual = distanciaMetros(pA.lat, pA.lon, pB.lat, pB.lon) + distanciaMetros(pC.lat, pC.lon, pD.lat, pD.lon);
-          const distNova  = distanciaMetros(pA.lat, pA.lon, pC.lat, pC.lon) + distanciaMetros(pB.lat, pB.lon, pD.lat, pD.lon);
+            const distAtual = distanciaMetros(pA.lat, pA.lon, pB.lat, pB.lon) + distanciaMetros(pC.lat, pC.lon, pD.lat, pD.lon);
+            const distNova  = distanciaMetros(pA.lat, pA.lon, pC.lat, pC.lon) + distanciaMetros(pB.lat, pB.lon, pD.lat, pD.lon);
 
-          if (distNova < distAtual - 10) {
-            const trechoInvertido = rota.slice(i, k).reverse();
-            rota.splice(i, k - i, ...trechoInvertido);
-            melhorou = true;
+            if (distNova < distAtual - 10) {
+              const trechoInvertido = subRota.slice(i, k).reverse();
+              subRota.splice(i, k - i, ...trechoInvertido);
+              melhorou = true;
+            }
           }
         }
       }
+      return subRota;
+    }
+
+    let rota = [];
+    if (modoRota === "COMERCIAL") {
+      const comerciais = validos.filter(p => p.ehComercio);
+      const residenciais = validos.filter(p => !p.ehComercio);
+      const rotaCom = otimizarSubGrupoTSP(comerciais, partida);
+      const ultimoCom = rotaCom.length > 0 ? rotaCom[rotaCom.length - 1] : partida;
+      const rotaRes = otimizarSubGrupoTSP(residenciais, ultimoCom);
+      rota = [...rotaCom, ...rotaRes];
+    } else {
+      rota = otimizarSubGrupoTSP(validos, partida);
     }
 
     mostrarStatus("📏 Calculando quilometragem total pelas ruas...");
@@ -1802,6 +1902,16 @@
         trechoBadge = `<div class="trecho-tag">📏 +${kmStr} km até esta parada</div>`;
       }
 
+      let bizBadge = "";
+      let bizWarn = "";
+      if (p.ehComercio || p.horarioFuncionamento) {
+        const horTxt = p.horarioFuncionamento || "Horário comercial";
+        bizBadge = `<div class="biz-tag">🏢 Comércio • 🕒 ${horTxt}</div>`;
+        if (!p.entregue && pacotes.length >= 5 && num > Math.ceil(pacotes.length * 0.65)) {
+          bizWarn = `<div class="biz-late-warn">⏰ Atenção: entrega comercial nas últimas posições da rota!</div>`;
+        }
+      }
+
       let avisoGps = "";
       if (!p.lat || !p.lon) {
         avisoGps = `<div class="gps-warning">⚠️ Sem coordenadas (busca por texto no Waze/Maps)</div>`;
@@ -1822,7 +1932,8 @@
               <button onclick="removerPacote(${idx})" style="background:none; border:none; color:#8b949e; cursor:pointer; font-size:1rem;">✕</button>
             </div>
           </div>
-          ${trechoBadge}
+          <div>${trechoBadge}${bizBadge}</div>
+          ${bizWarn}
           <div class="stop-address">${p.endereco}</div>
           <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
           ${avisoGps}
