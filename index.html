@@ -323,7 +323,7 @@
     <div id="lockErrorMsg" class="lock-error">Senha incorreta. Tente novamente.</div>
     <button class="btn btn-primary" onclick="verificarSenha()">🔓 Desbloquear App</button>
     <div style="margin-top:12px; font-size:0.74rem; color:var(--muted);">
-      Primeiro acesso? Crie sua senha pessoal acima ou use a senha padrão (123456).
+      Primeiro acesso? Digite a senha pessoal que deseja cadastrar neste aparelho.
     </div>
   </div>
 </div>
@@ -492,8 +492,6 @@
 
 <script>
   // === SISTEMA DE SENHA E PROTEÇÃO ===
-  const SENHA_HASH_PADRAO = "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92";
-
   async function sha256(texto) {
     if (window.crypto && window.crypto.subtle) {
       const encoder = new TextEncoder();
@@ -523,17 +521,23 @@
     let hashSalvo = localStorage.getItem("rot_senha_hash");
 
     if (!hashSalvo) {
+      if (digitada.length < 4) {
+        document.getElementById("lockErrorMsg").innerText = "A senha deve ter pelo menos 4 caracteres.";
+        document.getElementById("lockErrorMsg").style.display = "block";
+        return;
+      }
       localStorage.setItem("rot_senha_hash", hashDigitado);
       hashSalvo = hashDigitado;
     }
 
-    if (hashDigitado === hashSalvo || hashDigitado === SENHA_HASH_PADRAO || digitada === "123456") {
+    if (hashDigitado === hashSalvo) {
       sessionStorage.setItem("rot_autenticado", "1");
       document.body.classList.add("unlocked");
       document.getElementById("lockErrorMsg").style.display = "none";
       document.getElementById("senhaLoginInput").value = "";
       inicializarApp();
     } else {
+      document.getElementById("lockErrorMsg").innerText = "Senha incorreta. Tente novamente.";
       document.getElementById("lockErrorMsg").style.display = "block";
     }
   }
