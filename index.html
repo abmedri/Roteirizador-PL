@@ -1272,7 +1272,10 @@
     const listaPlats = Object.keys(PLATAFORMAS).join('", "');
 
     const prompt = `Analise esta imagem (etiqueta de entrega, DANFE de Nota Fiscal, várias caixas juntas, print de aplicativo ou folha de romaneio).
-    Extraia TODOS os endereços de DESTINATÁRIOS (ignore remetentes/emitentes/galpões). Se não houver cidade, use "${cidadePadrao}".
+    REGRA DE PRIORIDADE DE ENDEREÇO:
+    1) Verifique primeiro o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" ou qualquer campo marcado como "LOCAL DE ENTREGA". Se houver um endereço de entrega ali, USE ESSE ENDEREÇO e ignore o endereço de faturamento do quadro Destinatário.
+    2) Caso não haja endereço diferente nas observações, extraia o endereço do DESTINATÁRIO (ignore sempre o emitente/remetente/galpão no topo).
+    Se não houver cidade, use "${cidadePadrao}".
     Identifique a plataforma pela logo, transportadora ou código usando estritamente um destes nomes: "${listaPlats}".
     Retorne estritamente uma LISTA JSON:
     [{"logradouro_numero": "Rua X, 123", "bairro": "Bairro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Mercado Livre"}]`;
@@ -1292,42 +1295,81 @@
     setTimeout(() => mostrarStatus(""), 4000);
   }
 
+  function extrairEnderecoObservacaoTexto(textoObs) {
+    if (!textoObs) return null;
+    const regex = /(?:local\s+de\s+entrega|endere[cç]o\s+de\s+entrega|entregar\s+(?:na|no|em))\s*[:\-]?\s*((?:rua|r\.|avenida|av\.|alameda|al\.|travessa|trav\.|pra[cç]a|rodovia|estrada)\s+[^,;\-\n]+?)[,\s]+(\d+|s\/n)(?:\s*[\-,]\s*([^\-,\/\n]+))?/i;
+    const m = textoObs.match(regex);
+    if (m) {
+      const rua = m[1].trim();
+      const num = m[2].trim();
+      const bairro = (m[3] || "").trim();
+      return {
+        logradouro_numero: num.toUpperCase() !== "S/N" ? `${rua}, ${num}` : rua,
+        bairro: bairro
+      };
+    }
+    return null;
+  }
+
   function extrairEnderecoDeXMLNFe(xmlText, cidadePadrao) {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlText, "text/xml");
     const resultados = [];
 
+    const infCplEl = xmlDoc.getElementsByTagName("infCpl")[0];
+    const textoInfCpl = infCplEl ? infCplEl.textContent.trim() : "";
+
+    let platDetectada = "Outra";
+    const transpNomeEl = xmlDoc.getElementsByTagName("transporta")[0]?.getElementsByTagName("xNome")[0];
+    const textoBuscaPlat = ((transpNomeEl?.textContent || "") + " " + textoInfCpl).toLowerCase();
+
+    if (textoBuscaPlat.includes("mercado") || textoBuscaPlat.includes("envios")) platDetectada = "Mercado Livre";
+    else if (textoBuscaPlat.includes("shopee") || textoBuscaPlat.includes("spx")) platDetectada = "Shopee";
+    else if (textoBuscaPlat.includes("loggi")) platDetectada = "Loggi";
+    else if (textoBuscaPlat.includes("amazon")) platDetectada = "Amazon";
+    else if (textoBuscaPlat.includes("total")) platDetectada = "Total Express";
+    else if (textoBuscaPlat.includes("jadlog")) platDetectada = "Jadlog";
+    else if (textoBuscaPlat.includes("correios") || textoBuscaPlat.includes("ect")) platDetectada = "Correios";
+
+    const entregaTag = xmlDoc.getElementsByTagName("entrega")[0];
+    const obsExtraida = extrairEnderecoObservacaoTexto(textoInfCpl);
+
     const dests = xmlDoc.getElementsByTagName("dest");
-    for (let i = 0; i < dests.length; i++) {
-      const ender = dests[i].getElementsByTagName("enderDest")[0] || dests[i];
-      const getTag = (tag) => {
-        const el = ender.getElementsByTagName(tag)[0];
+    const totalNotas = Math.max(dests.length, entregaTag ? 1 : 0);
+
+    for (let i = 0; i < totalNotas; i++) {
+      const destNode = dests[i];
+      const enderDest = destNode ? (destNode.getElementsByTagName("enderDest")[0] || destNode) : null;
+
+      // Prioridade 1: tag oficial <entrega> (Local de Entrega diferente do destinatário)
+      // Prioridade 2: endereço explícito em <infCpl> (Observações)
+      // Prioridade 3: <enderDest> padrão
+      const fontePrincipal = (i === 0 && entregaTag && entregaTag.getElementsByTagName("xLgr")[0])
+        ? entregaTag
+        : enderDest;
+
+      const getTag = (node, tag) => {
+        if (!node) return "";
+        const el = node.getElementsByTagName(tag)[0];
         return el ? el.textContent.trim() : "";
       };
 
-      const xLgr = getTag("xLgr");
-      const nro = getTag("nro");
-      const xBairro = getTag("xBairro");
-      const xMun = getTag("xMun");
-      const uf = getTag("UF");
+      let xLgr = getTag(fontePrincipal, "xLgr");
+      let nro = getTag(fontePrincipal, "nro");
+      let xBairro = getTag(fontePrincipal, "xBairro");
+      let xMun = getTag(fontePrincipal, "xMun") || getTag(enderDest, "xMun");
+      let uf = getTag(fontePrincipal, "UF") || getTag(enderDest, "UF");
 
-      if (xLgr) {
-        const logradouroNumero = nro && nro.toUpperCase() !== "S/N" ? `${xLgr}, ${nro}` : xLgr;
+      let logradouroNumero = (xLgr && nro && nro.toUpperCase() !== "S/N") ? `${xLgr}, ${nro}` : xLgr;
+
+      // Se não havia tag <entrega>, mas havia endereço explícito nas observações <infCpl>
+      if (i === 0 && !entregaTag && obsExtraida) {
+        logradouroNumero = obsExtraida.logradouro_numero;
+        if (obsExtraida.bairro) xBairro = obsExtraida.bairro;
+      }
+
+      if (logradouroNumero) {
         const cidadeUf = (xMun && uf) ? `${xMun}, ${uf}` : cidadePadrao;
-
-        let platDetectada = "Outra";
-        const transpNomeEl = xmlDoc.getElementsByTagName("transporta")[0]?.getElementsByTagName("xNome")[0];
-        const infCplEl = xmlDoc.getElementsByTagName("infCpl")[0];
-        const textoBuscaPlat = ((transpNomeEl?.textContent || "") + " " + (infCplEl?.textContent || "")).toLowerCase();
-
-        if (textoBuscaPlat.includes("mercado") || textoBuscaPlat.includes("envios")) platDetectada = "Mercado Livre";
-        else if (textoBuscaPlat.includes("shopee") || textoBuscaPlat.includes("spx")) platDetectada = "Shopee";
-        else if (textoBuscaPlat.includes("loggi")) platDetectada = "Loggi";
-        else if (textoBuscaPlat.includes("amazon")) platDetectada = "Amazon";
-        else if (textoBuscaPlat.includes("total")) platDetectada = "Total Express";
-        else if (textoBuscaPlat.includes("jadlog")) platDetectada = "Jadlog";
-        else if (textoBuscaPlat.includes("correios") || textoBuscaPlat.includes("ect")) platDetectada = "Correios";
-
         resultados.push({
           logradouro_numero: logradouroNumero,
           bairro: xBairro,
@@ -1364,7 +1406,10 @@
         }
       } else if (nome.endsWith(".pdf")) {
         mostrarStatus(`📄 Lendo DANFE / Romaneio PDF (${i + 1}/${fileList.length}) com IA...`);
-        const prompt = `Extraia todos os endereços de DESTINATÁRIOS de entrega deste documento PDF (DANFE de Nota Fiscal ou romaneio de entregas). Ignore o endereço do emitente/remetente no topo da nota.
+        const prompt = `Analise este documento PDF (DANFE de Nota Fiscal ou romaneio de entregas) e extraia o endereço real de entrega de cada nota.
+        REGRA DE PRIORIDADE DE ENDEREÇO:
+        1) Leia sempre o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" primeiro. Se houver menção a "LOCAL DE ENTREGA", "ENTREGAR EM" ou um endereço diferente do cadastro, USE ESSE ENDEREÇO DA OBSERVAÇÃO e descarte o endereço de faturamento do quadro Destinatário.
+        2) Caso não exista endereço nas observações, use o endereço do quadro "DESTINATÁRIO / REMETENTE" (ignore sempre o emitente/remetente no topo da nota).
         Identifique a plataforma pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
         Retorne estritamente uma LISTA JSON:
         [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee"}]`;
