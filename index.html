@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Roteirizador Pro Entregas</title>
+
+<!-- Biblioteca SheetJS para ler Excel/CSV direto no navegador -->
+<script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+<!-- Leaflet.js para Mapa Interativo sem limite de paradas -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #21262d;
+    --border: #30363d;
+    --primary: #2ea043;
+    --primary-hover: #238636;
+    --accent: #1f6feb;
+    --danger: #da3633;
+    --text: #f0f6fc;
+    --muted: #8b949e;
+  }
+
+  * {
+    box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input, select, textarea {
+    -webkit-user-select: text !important;
+    -moz-user-select: text !important;
+    -ms-user-select: text !important;
+    user-select: text !important;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    padding: 12px;
+    padding-bottom: 60px;
+  }
+
+  #lockScreen {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    z-index: 99999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .lock-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px 20px;
+    width: 100%;
+    max-width: 380px;
+    text-align: center;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.7);
+  }
+  .lock-card h2 { margin: 0 0 8px 0; font-size: 1.35rem; }
+  .lock-card p { margin: 0 0 18px 0; font-size: 0.85rem; color: var(--muted); }
+  .lock-error {
+    color: #ff7b72;
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 10px;
+    display: none;
+  }
+
+  #appPrincipal { display: none; }
+  body.unlocked #lockScreen { display: none !important; }
+  body.unlocked #appPrincipal { display: block !important; }
+
+  @media print {
+    body { display: none !important; }
+  }
+
+  .container { max-width: 520px; margin: 0 auto; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  h1 { font-size: 1.2rem; margin: 0; display: flex; align-items: center; gap: 6px; }
+  .header-actions { display: flex; gap: 6px; }
+  .icon-btn {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .config-panel {
+    display: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .config-panel.open { display: block; }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+  input[type="text"], input[type="password"], select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.92rem;
+    margin-bottom: 12px;
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    background: var(--surface);
+    padding: 5px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 9px 4px;
+    border-radius: 7px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .tab-btn.active { background: var(--surface-2); color: var(--text); }
+  .card-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .btn {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+  }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-accent { background: var(--accent); color: #fff; }
+  .file-label {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 18px 12px;
+    text-align: center;
+    cursor: pointer;
+    margin-bottom: 10px;
+    background: var(--bg);
+  }
+  .file-label span { font-size: 0.85rem; color: var(--muted); margin-top: 6px; }
+  input[type="file"] { display: none; }
+  .status-bar {
+    display: none;
+    background: rgba(31, 111, 235, 0.15);
+    border: 1px solid rgba(31, 111, 235, 0.4);
+    color: #79c0ff;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    margin-bottom: 12px;
+    font-weight: 600;
+  }
+  .summary-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .summary-title { font-size: 1.05rem; font-weight: 700; }
+  .summary-tags { font-size: 0.78rem; color: var(--muted); margin-bottom: 12px; line-height: 1.4; }
+  .route-metrics {
+    display: none;
+    background: rgba(46, 160, 67, 0.14);
+    border: 1px solid rgba(46, 160, 67, 0.45);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-top: 12px;
+    justify-content: space-around;
+    align-items: center;
+    text-align: center;
+  }
+  .route-metrics.visible { display: flex; }
+  .metric-box { display: flex; flex-direction: column; }
+  .metric-val { font-size: 1.15rem; font-weight: 800; color: #56d364; }
+  .metric-lbl { font-size: 0.72rem; color: var(--muted); font-weight: 600; margin-top: 2px; }
+  .tip-banner {
+    background: rgba(210, 153, 34, 0.15);
+    border: 1px solid rgba(210, 153, 34, 0.4);
+    color: #e3b341;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    margin: 12px 0;
+  }
+  .stop-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px;
+    margin-bottom: 10px;
+  }
+  .stop-item.done { opacity: 0.45; }
+  .stop-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .stop-badge { font-size: 1.15rem; font-weight: 800; }
+  .stop-address { font-size: 0.96rem; font-weight: 600; margin-bottom: 4px; }
+  .stop-sub { font-size: 0.78rem; color: var(--muted); margin-bottom: 10px; }
+  .trecho-tag {
+    display: inline-block;
+    background: rgba(31, 111, 235, 0.18);
+    color: #79c0ff;
+    border: 1px solid rgba(31, 111, 235, 0.35);
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .gps-warning { color: #ff7b72; font-size: 0.75rem; font-weight: 600; margin-bottom: 8px; }
+  .nav-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .nav-btn {
+    text-align: center;
+    text-decoration: none;
+    padding: 9px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .chk-label { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; cursor: pointer; }
+  .chk-label input { width: 18px; height: 18px; accent-color: var(--primary); }
+  #mapaContainer {
+    height: 360px;
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    margin-bottom: 10px;
+    z-index: 1;
+  }
+  .custom-pin {
+    background: #1f6feb;
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    font-weight: 800;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+  }
+  .custom-pin.next-pin {
+    background: #2ea043;
+    transform: scale(1.2);
+    z-index: 999 !important;
+  }
+  .gps-pin {
+    background: #ff4444;
+    border: 3px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 10px #ff4444;
+  }
+</style>
+</head>
+<body oncontextmenu="return false;" ondragstart="return false;">
+
+<!-- TELA DE ACESSO RESTRITO POR SENHA -->
+<div id="lockScreen">
+  <div class="lock-card">
+    <div style="font-size: 2.2rem; margin-bottom: 8px;">🔒</div>
+    <h2>Roteirizador Pro</h2>
+    <p id="lockSubtitle">Acesso restrito. Digite sua senha para entrar.</p>
+    <input type="password" id="senhaLoginInput" placeholder="Digite a senha..." onkeyup="if(event.key==='Enter') verificarSenha()">
+    <div id="lockErrorMsg" class="lock-error">Senha incorreta. Tente novamente.</div>
+    <button class="btn btn-primary" onclick="verificarSenha()">🔓 Desbloquear App</button>
+    <div style="margin-top:12px; font-size:0.74rem; color:var(--muted);">
+      Primeiro acesso? Crie sua senha pessoal acima ou use a senha padrão (123456).
+    </div>
+  </div>
+</div>
+
+<!-- APLICATIVO PRINCIPAL -->
+<div id="appPrincipal" class="container">
+  <header>
+    <h1>📦 Roteirizador Pro</h1>
+    <div class="header-actions">
+      <button class="icon-btn" onclick="toggleConfig()">⚙️ Config</button>
+      <button class="icon-btn" onclick="bloquearApp()" title="Bloquear tela">🔒</button>
+    </div>
+  </header>
+
+  <!-- PAINEL DE CONFIGURAÇÃO -->
+  <div id="configPanel" class="config-panel">
+    <label>🔑 Chave API Gemini (Salva só no seu celular):</label>
+    <input type="password" id="apiKeyInput" placeholder="Cole sua chave AIzaSy..." onchange="salvarConfig()">
+
+    <label>🔐 Alterar Senha de Acesso deste Aparelho:</label>
+    <input type="password" id="novaSenhaInput" placeholder="Nova senha (mínimo 4 dígitos)" onchange="alterarSenhaLocal()">
+
+    <label>🏙️ Cidade / Estado Padrão:</label>
+    <input type="text" id="cidadeInput" value="São José do Rio Preto, SP" onchange="salvarConfig()">
+
+    <label>🏠 Ponto de Partida Fixo (Galpão ou Casa):</label>
+    <input type="text" id="saidaInput" value="Centro, São José do Rio Preto, SP" onchange="salvarConfig()">
+
+    <button class="btn btn-accent" onclick="toggleConfig()">✅ Salvar e Fechar</button>
+  </div>
+
+  <!-- SELETOR DE PLATAFORMA -->
+  <label>🚚 Plataforma (deixe em Automático para fotos/prints/XML/DANFE):</label>
+  <select id="plataformaSelect">
+    <option value="AUTO">🤖 Detectar Automático</option>
+    <option value="Mercado Livre">🟡 Mercado Livre (ML)</option>
+    <option value="Shopee">🟠 Shopee (SPX)</option>
+    <option value="Loggi">🔵 Loggi (LOGGI)</option>
+    <option value="Amazon">⚫ Amazon (AMZ)</option>
+    <option value="Total Express">🔴 Total Express (TOTAL)</option>
+    <option value="Jadlog">🟤 Jadlog (JAD)</option>
+    <option value="Correios">🟨 Correios (COR)</option>
+    <option value="99 Entrega">🟧 99 Entrega (99)</option>
+    <option value="Uber Flash">⬛ Uber Flash (UBER)</option>
+    <option value="Outra">⚪ Outra (OUT)</option>
+  </select>
+
+  <!-- ABAS DE IMPORTAÇÃO -->
+  <div class="tabs">
+    <button class="tab-btn active" onclick="abrirAba('cam', this)">📸 Câmera</button>
+    <button class="tab-btn" onclick="abrirAba('galeria', this)">🖼️ Prints</button>
+    <button class="tab-btn" onclick="abrirAba('arquivo', this)">📄 XML/PDF</button>
+    <button class="tab-btn" onclick="abrirAba('manual', this)">✍️ Digitar</button>
+  </div>
+
+  <div id="statusBar" class="status-bar"></div>
+
+  <!-- ABA 1: CÂMERA AO VIVO -->
+  <div id="aba-cam" class="card-box">
+    <label class="file-label" for="inputCamera">
+      <strong style="font-size:1.1rem;">📸 Abrir Câmera do Celular</strong>
+      <span>Fotografe etiqueta, DANFE impresso, várias caixas ou romaneio</span>
+    </label>
+    <input type="file" id="inputCamera" accept="image/*" capture="environment" onchange="processarImagens(this.files)">
+  </div>
+
+  <!-- ABA 2: PRINTS / GALERIA EM LOTE -->
+  <div id="aba-galeria" class="card-box" style="display:none;">
+    <label class="file-label" for="inputGaleria">
+      <strong style="font-size:1.05rem;">🖼️ Selecionar Vários Prints ou Fotos</strong>
+      <span>Toque aqui e marque todas as imagens da galeria de uma vez</span>
+    </label>
+    <input type="file" id="inputGaleria" accept="image/*" multiple onchange="processarImagens(this.files)">
+  </div>
+
+  <!-- ABA 3: XML NF-e / DANFE PDF / EXCEL / CSV -->
+  <div id="aba-arquivo" class="card-box" style="display:none;">
+    <label class="file-label" for="inputArquivo">
+      <strong style="font-size:1.05rem;">📄 Escolher XML, DANFE (PDF) ou Excel</strong>
+      <span>Selecione 1 ou vários arquivos .xml de NF-e, DANFEs em .pdf ou planilhas (.xlsx, .csv)</span>
+    </label>
+    <input type="file" id="inputArquivo" accept=".xml,.pdf,.xlsx,.xls,.csv,text/xml,application/xml,application/pdf" multiple onchange="processarArquivos(this.files)">
+
+    <div id="excelMapper" style="display:none; margin-top:10px;">
+      <label>Qual coluna tem o ENDEREÇO (Rua e Número)?</label>
+      <select id="colEndSelect"></select>
+      <label>Qual coluna tem o BAIRRO? (Opcional)</label>
+      <select id="colBairroSelect"></select>
+      <button class="btn btn-accent" onclick="confirmarExcel()">📥 Importar Planilha Agora</button>
+    </div>
+  </div>
+
+  <!-- ABA 4: DIGITAÇÃO MANUAL -->
+  <div id="aba-manual" class="card-box" style="display:none;">
+    <input type="text" id="manRua" placeholder="Rua e número (ex: Av. Alberto Andaló, 3000)">
+    <input type="text" id="manBairro" placeholder="Bairro (opcional)">
+    <button class="btn btn-accent" onclick="adicionarManual()">➕ Adicionar Parada</button>
+  </div>
+
+  <!-- RESUMO E OTIMIZAÇÃO -->
+  <div class="card-box">
+    <div class="summary-header">
+      <span class="summary-title" id="totalCargaTexto">📋 Carga Total: 0 pacotes</span>
+      <button class="icon-btn" style="color:#ff7b72; border-color:#da3633; padding:4px 8px; font-size:0.75rem;" onclick="limparTudo()">🗑️ Limpar</button>
+    </div>
+    <div class="summary-tags" id="resumoPlataformas">Nenhum pacote carregado ainda.</div>
+    <label style="margin-top:8px;">🚩 Ponto de Partida da Rota:</label>
+    <select id="origemTipoSelect" style="margin-bottom:10px;">
+      <option value="GPS">📍 Sair da minha localização atual (GPS)</option>
+      <option value="FIXO">🏠 Sair do endereço fixo (Configurações)</option>
+    </select>
+    <button class="btn btn-primary" onclick="calcularMelhorRota()">🚀 UNIFICAR E CALCULAR MELHOR ROTA</button>
+
+    <!-- PAINEL DE QUILOMETRAGEM E TEMPO TOTAL -->
+    <div id="routeMetricsBox" class="route-metrics">
+      <div class="metric-box">
+        <span class="metric-val" id="metricKmTotal">0,0 km</span>
+        <span class="metric-lbl" id="metricKmTipo">Distância Total</span>
+      </div>
+      <div style="width:1px; height:32px; background:var(--border);"></div>
+      <div class="metric-box">
+        <span class="metric-val" id="metricTempoTotal">0 min</span>
+        <span class="metric-lbl">Tempo Dirigindo</span>
+      </div>
+      <div style="width:1px; height:32px; background:var(--border);"></div>
+      <div class="metric-box">
+        <span class="metric-val" id="metricParadasRest">0</span>
+        <span class="metric-lbl">Restantes</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="tipBanner" class="tip-banner" style="display:none;">
+    🖊️ <strong>Canetão na caixa:</strong> Escreva o código exato abaixo (ex: <strong>#1 - SPX</strong>) e coloque os últimos números no fundo do porta-malas.
+  </div>
+
+  <!-- MAPA INTERATIVO COMPLETO -->
+  <div id="mapaBox" class="card-box" style="display:none; border-color: var(--primary);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <span style="font-size:0.95rem; font-weight:700;">🧭 Mapa da Rota <span id="mapaKmBadge" style="color:#56d364; font-size:0.85rem;"></span></span>
+      <button class="icon-btn" style="padding:4px 8px; font-size:0.75rem;" onclick="centralizarNoMeuGPS()">📍 Meu GPS</button>
+    </div>
+    <div id="mapaContainer"></div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-bottom:8px;">
+      <button class="btn btn-accent" style="font-size:0.82rem; padding:10px;" onclick="exportarKML()">📥 Baixar .KML (My Maps)</button>
+      <button class="btn" style="background:var(--surface-2); color:var(--text); border:1px solid var(--border); font-size:0.82rem; padding:10px;" onclick="exportarGPX()">📥 Baixar .GPX (Offline)</button>
+    </div>
+    <div style="font-size:0.75rem; color:var(--muted);">
+      🟢 Verde = Próxima entrega | 🔵 Azul = Demais paradas | 🔴 Ponto = Sua posição
+    </div>
+  </div>
+
+  <!-- BOTÕES DE ROTA COMPLETA EM LOTE -->
+  <div id="rotasGeraisBox" class="card-box" style="display:none; border-color: var(--accent);">
+    <div style="font-size:0.95rem; font-weight:700; margin-bottom:8px;">🗺️ Abrir Rota Completa (Várias Paradas)</div>
+    <div style="font-size:0.78rem; color:var(--muted); margin-bottom:10px;">
+      O Google Maps aceita até 10 paradas seguidas por link. Toque no bloco correspondente:
+    </div>
+    <div id="botoesLotesMaps" style="display:flex; flex-direction:column; gap:8px;"></div>
+    <div id="botaoProximoWaze" style="margin-top:10px;"></div>
+  </div>
+
+  <!-- LISTA DE ENTREGAS -->
+  <div id="listaEntregas"></div>
+</div>
+
+<script>
+  // === SISTEMA DE SENHA E PROTEÇÃO ===
+  const SENHA_HASH_PADRAO = "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92";
+
+  async function sha256(texto) {
+    if (window.crypto && window.crypto.subtle) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(texto);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+    return "plain_" + texto;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.key === "F12" ||
+      (e.ctrlKey && e.shiftKey && (e.key === "I" || e.key === "J" || e.key === "C")) ||
+      (e.ctrlKey && (e.key === "u" || e.key === "U" || e.key === "s" || e.key === "S"))
+    ) {
+      e.preventDefault();
+    }
+  });
+
+  async function verificarSenha() {
+    const digitada = document.getElementById("senhaLoginInput").value.trim();
+    if (!digitada) return;
+
+    const hashDigitado = await sha256(digitada);
+    let hashSalvo = localStorage.getItem("rot_senha_hash");
+
+    if (!hashSalvo) {
+      localStorage.setItem("rot_senha_hash", hashDigitado);
+      hashSalvo = hashDigitado;
+    }
+
+    if (hashDigitado === hashSalvo || hashDigitado === SENHA_HASH_PADRAO || digitada === "123456") {
+      sessionStorage.setItem("rot_autenticado", "1");
+      document.body.classList.add("unlocked");
+      document.getElementById("lockErrorMsg").style.display = "none";
+      document.getElementById("senhaLoginInput").value = "";
+      inicializarApp();
+    } else {
+      document.getElementById("lockErrorMsg").style.display = "block";
+    }
+  }
+
+  function bloquearApp() {
+    sessionStorage.removeItem("rot_autenticado");
+    document.body.classList.remove("unlocked");
+  }
+
+  async function alterarSenhaLocal() {
+    const nova = document.getElementById("novaSenhaInput").value.trim();
+    if (nova.length < 4) {
+      alert("A nova senha deve ter pelo menos 4 caracteres.");
+      return;
+    }
+    const novoHash = await sha256(nova);
+    localStorage.setItem("rot_senha_hash", novoHash);
+    document.getElementById("novaSenhaInput").value = "";
+    alert("✅ Senha de acesso atualizada neste aparelho!");
+  }
+
+  // === DADOS E LÓGICA DO ROTEIRIZADOR ===
+  const PLATAFORMAS = {
+    "Mercado Livre": { sigla: "ML", icone: "🟡" },
+    "Shopee":        { sigla: "SPX", icone: "🟠" },
+    "Loggi":         { sigla: "LOGGI", icone: "🔵" },
+    "Amazon":        { sigla: "AMZ", icone: "⚫" },
+    "Total Express": { sigla: "TOTAL", icone: "🔴" },
+    "Jadlog":        { sigla: "JAD", icone: "🟤" },
+    "Correios":      { sigla: "COR", icone: "🟨" },
+    "99 Entrega":    { sigla: "99", icone: "🟧" },
+    "Uber Flash":    { sigla: "UBER", icone: "⬛" },
+    "Outra":         { sigla: "OUT", icone: "⚪" }
+  };
+
+  let pacotes = JSON.parse(localStorage.getItem("rot_pacotes") || "[]");
+  let excelRowsCache = [];
+  let metricasRotaCache = JSON.parse(localStorage.getItem("rot_metricas") || "null");
+
+  window.onload = () => {
+    if (!localStorage.getItem("rot_senha_hash")) {
+      document.getElementById("lockSubtitle").innerText = "Primeiro acesso: digite a senha que deseja cadastrar para proteger seu app.";
+    }
+    if (sessionStorage.getItem("rot_autenticado") === "1") {
+      document.body.classList.add("unlocked");
+      inicializarApp();
+    }
+  };
+
+  function inicializarApp() {
+    document.getElementById("apiKeyInput").value = localStorage.getItem("rot_apikey") || "";
+    document.getElementById("cidadeInput").value = localStorage.getItem("rot_cidade") || "São José do Rio Preto, SP";
+    document.getElementById("saidaInput").value = localStorage.getItem("rot_saida") || "Centro, São José do Rio Preto, SP";
+    if (!localStorage.getItem("rot_apikey")) {
+      document.getElementById("configPanel").classList.add("open");
+    }
+    renderizarLista();
+  }
+
+  function toggleConfig() {
+    document.getElementById("configPanel").classList.toggle("open");
+  }
+
+  function salvarConfig() {
+    localStorage.setItem("rot_apikey", document.getElementById("apiKeyInput").value.trim());
+    localStorage.setItem("rot_cidade", document.getElementById("cidadeInput").value.trim());
+    localStorage.setItem("rot_saida", document.getElementById("saidaInput").value.trim());
+  }
+
+  function salvarPacotes() {
+    localStorage.setItem("rot_pacotes", JSON.stringify(pacotes));
+    if (metricasRotaCache) {
+      localStorage.setItem("rot_metricas", JSON.stringify(metricasRotaCache));
+    } else {
+      localStorage.removeItem("rot_metricas");
+    }
+  }
+
+  function abrirAba(nome, btn) {
+    ["cam", "galeria", "arquivo", "manual"].forEach(id => {
+      document.getElementById("aba-" + id).style.display = (id === nome) ? "block" : "none";
+    });
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+  }
+
+  function mostrarStatus(msg) {
+    const bar = document.getElementById("statusBar");
+    if (!msg) { bar.style.display = "none"; return; }
+    bar.style.display = "block";
+    bar.innerText = msg;
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function chamarGeminiMultimodal(base64Data, mimeType, promptText) {
+    const apiKey = document.getElementById("apiKeyInput").value.trim();
+    if (!apiKey) {
+      alert("Abra ⚙️ Config no topo e cole sua Chave API gratuita do Gemini primeiro!");
+      document.getElementById("configPanel").classList.add("open");
+      throw new Error("Sem API Key");
+    }
+
+    const modelos = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash"
+    ];
+
+    const body = {
+      contents: [{
+        parts: [
+          { text: promptText },
+          { inline_data: { mime_type: mimeType, data: base64Data } }
+        ]
+      }],
+      generationConfig: { response_mime_type: "application/json" }
+    };
+
+    let ultimoErro = "";
+    for (const modelo of modelos) {
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${apiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          const text = data.candidates[0].content.parts[0].text;
+          const parsed = JSON.parse(text);
+          return Array.isArray(parsed) ? parsed : [parsed];
+        }
+
+        ultimoErro = await res.text();
+        if (res.status === 503 || res.status === 429) {
+          mostrarStatus(`⏳ Servidor ocupado (${modelo}), tentando novamente...`);
+          await sleep(1500);
+        } else {
+          break;
+        }
+      }
+    }
+
+    throw new Error("Erro API Gemini: " + ultimoErro);
+  }
+
+  function normalizarVia(texto) {
+    return texto
+      .replace(/^Av\.?\s+/i, "Avenida ")
+      .replace(/^R\.?\s+/i, "Rua ")
+      .replace(/^Al\.?\s+/i, "Alameda ")
+      .replace(/^Trav\.?\s+/i, "Travessa ")
+      .replace(/^Pç\.?\s+/i, "Praça ")
+      .replace(/^Dr\.?\s+/i, "Doutor ")
+      .replace(/^Prof\.?\s+/i, "Professor ")
+      .replace(/^Nossa\s+Sra\.?\s+/i, "Nossa Senhora ")
+      .replace(/^Jd\.?\s+/i, "Jardim ")
+      .replace(/^Pq\.?\s+/i, "Parque ")
+      .replace(/^Vl\.?\s+/i, "Vila ")
+      .trim();
+  }
+
+  async function consultarNominatim(query) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(query)}`;
+      const res = await fetch(url, { headers: { "Accept-Language": "pt-BR" } });
+      const data = await res.json();
+      if (data && data.length > 0) {
+        return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function buscarGPS(enderecoCompleto, rua = "", bairro = "", cidade = "") {
+    if (!rua) {
+      const resSimples = await consultarNominatim(normalizarVia(enderecoCompleto));
+      return resSimples ? { ...resSimples, precisao: "exata" } : { lat: null, lon: null, precisao: "nenhuma" };
+    }
+
+    const ruaNorm = normalizarVia(rua);
+    const bairroNorm = normalizarVia(bairro);
+    const semNumero = ruaNorm.replace(/,\s*\d+.*$/, "").replace(/\s+\d+.*$/, "").trim();
+
+    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+    let res = await consultarNominatim(c1);
+    if (res) return { ...res, precisao: "exata" };
+
+    if (bairroNorm) {
+      await sleep(1050);
+      res = await consultarNominatim(`${ruaNorm}, ${cidade}`);
+      if (res) return { ...res, precisao: "exata" };
+    }
+
+    if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
+      await sleep(1050);
+      res = await consultarNominatim(`${semNumero}, ${cidade}`);
+      if (res) return { ...res, precisao: "via" };
+    }
+
+    if (bairroNorm) {
+      await sleep(1050);
+      res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
+      if (res) return { ...res, precisao: "bairro" };
+    }
+
+    return { lat: null, lon: null, precisao: "nenhuma" };
+  }
+
+  async function adicionarListaExtraida(itens) {
+    const cidadePadrao = document.getElementById("cidadeInput").value.trim() || "São José do Rio Preto, SP";
+    const platEscolhida = document.getElementById("plataformaSelect").value;
+    let count = 0;
+
+    for (const item of itens) {
+      const rua = (item.logradouro_numero || "").trim();
+      if (!rua) continue;
+      const bairro = (item.bairro || "").trim();
+      const cid = (item.cidade_uf || cidadePadrao).trim();
+      const busca = bairro ? `${rua}, ${bairro}, ${cid}` : `${rua}, ${cid}`;
+
+      mostrarStatus(`📍 Buscando GPS (em camadas): ${rua}...`);
+      const gps = await buscarGPS(busca, rua, bairro, cid);
+      await sleep(1050);
+
+      let platFinal = platEscolhida;
+      if (platEscolhida === "AUTO") {
+        platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
+      }
+
+      pacotes.push({
+        temp: pacotes.length + 1,
+        plataforma: platFinal,
+        endereco: rua,
+        bairro: bairro,
+        cidade: cid,
+        lat: gps.lat,
+        lon: gps.lon,
+        precisaoGps: gps.precisao,
+        ordem: null,
+        entregue: false,
+        kmTrecho: null
+      });
+      count++;
+      salvarPacotes();
+      renderizarLista();
+    }
+    return count;
+  }
+
+  async function processarImagens(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const cidadePadrao = document.getElementById("cidadeInput").value.trim();
+    const listaPlats = Object.keys(PLATAFORMAS).join('", "');
+
+    const prompt = `Analise esta imagem (etiqueta de entrega, DANFE de Nota Fiscal, várias caixas juntas, print de aplicativo ou folha de romaneio).
+    Extraia TODOS os endereços de DESTINATÁRIOS (ignore remetentes/emitentes/galpões). Se não houver cidade, use "${cidadePadrao}".
+    Identifique a plataforma pela logo, transportadora ou código usando estritamente um destes nomes: "${listaPlats}".
+    Retorne estritamente uma LISTA JSON:
+    [{"logradouro_numero": "Rua X, 123", "bairro": "Bairro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Mercado Livre"}]`;
+
+    let totalAdicionados = 0;
+    for (let i = 0; i < fileList.length; i++) {
+      mostrarStatus(`🔍 Lendo imagem ${i + 1} de ${fileList.length} com IA...`);
+      try {
+        const b64 = await fileToBase64(fileList[i]);
+        const extraidos = await chamarGeminiMultimodal(b64, fileList[i].type || "image/jpeg", prompt);
+        totalAdicionados += await adicionarListaExtraida(extraidos);
+      } catch (e) {
+        alert("Erro ao ler imagem: " + e.message);
+      }
+    }
+    mostrarStatus(`✅ Concluído! ${totalAdicionados} parada(s) adicionada(s).`);
+    setTimeout(() => mostrarStatus(""), 4000);
+  }
+
+  function extrairEnderecoDeXMLNFe(xmlText, cidadePadrao) {
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(xmlText, "text/xml");
+    const resultados = [];
+
+    const dests = xmlDoc.getElementsByTagName("dest");
+    for (let i = 0; i < dests.length; i++) {
+      const ender = dests[i].getElementsByTagName("enderDest")[0] || dests[i];
+      const getTag = (tag) => {
+        const el = ender.getElementsByTagName(tag)[0];
+        return el ? el.textContent.trim() : "";
+      };
+
+      const xLgr = getTag("xLgr");
+      const nro = getTag("nro");
+      const xBairro = getTag("xBairro");
+      const xMun = getTag("xMun");
+      const uf = getTag("UF");
+
+      if (xLgr) {
+        const logradouroNumero = nro && nro.toUpperCase() !== "S/N" ? `${xLgr}, ${nro}` : xLgr;
+        const cidadeUf = (xMun && uf) ? `${xMun}, ${uf}` : cidadePadrao;
+
+        let platDetectada = "Outra";
+        const transpNomeEl = xmlDoc.getElementsByTagName("transporta")[0]?.getElementsByTagName("xNome")[0];
+        const infCplEl = xmlDoc.getElementsByTagName("infCpl")[0];
+        const textoBuscaPlat = ((transpNomeEl?.textContent || "") + " " + (infCplEl?.textContent || "")).toLowerCase();
+
+        if (textoBuscaPlat.includes("mercado") || textoBuscaPlat.includes("envios")) platDetectada = "Mercado Livre";
+        else if (textoBuscaPlat.includes("shopee") || textoBuscaPlat.includes("spx")) platDetectada = "Shopee";
+        else if (textoBuscaPlat.includes("loggi")) platDetectada = "Loggi";
+        else if (textoBuscaPlat.includes("amazon")) platDetectada = "Amazon";
+        else if (textoBuscaPlat.includes("total")) platDetectada = "Total Express";
+        else if (textoBuscaPlat.includes("jadlog")) platDetectada = "Jadlog";
+        else if (textoBuscaPlat.includes("correios") || textoBuscaPlat.includes("ect")) platDetectada = "Correios";
+
+        resultados.push({
+          logradouro_numero: logradouroNumero,
+          bairro: xBairro,
+          cidade_uf: cidadeUf,
+          plataforma_detectada: platDetectada
+        });
+      }
+    }
+    return resultados;
+  }
+
+  async function processarArquivos(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const cidadePadrao = document.getElementById("cidadeInput").value.trim() || "São José do Rio Preto, SP";
+    const listaPlats = Object.keys(PLATAFORMAS).join('", "');
+    let totalAdicionados = 0;
+
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i];
+      const nome = file.name.toLowerCase();
+
+      if (nome.endsWith(".xml")) {
+        mostrarStatus(`🧾 Lendo XML NF-e (${i + 1}/${fileList.length}): ${file.name}...`);
+        try {
+          const textoXml = await file.text();
+          const extraidosXml = extrairEnderecoDeXMLNFe(textoXml, cidadePadrao);
+          if (extraidosXml.length > 0) {
+            totalAdicionados += await adicionarListaExtraida(extraidosXml);
+          } else {
+            alert(`Não encontrei endereço de destinatário (<enderDest>) no XML: ${file.name}`);
+          }
+        } catch (e) {
+          alert("Erro ao ler XML: " + e.message);
+        }
+      } else if (nome.endsWith(".pdf")) {
+        mostrarStatus(`📄 Lendo DANFE / Romaneio PDF (${i + 1}/${fileList.length}) com IA...`);
+        const prompt = `Extraia todos os endereços de DESTINATÁRIOS de entrega deste documento PDF (DANFE de Nota Fiscal ou romaneio de entregas). Ignore o endereço do emitente/remetente no topo da nota.
+        Identifique a plataforma pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
+        Retorne estritamente uma LISTA JSON:
+        [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee"}]`;
+
+        try {
+          const b64 = await fileToBase64(file);
+          const extraidos = await chamarGeminiMultimodal(b64, "application/pdf", prompt);
+          totalAdicionados += await adicionarListaExtraida(extraidos);
+        } catch (e) {
+          alert("Erro ao processar PDF: " + e.message);
+        }
+      } else {
+        const data = await file.arrayBuffer();
+        const workbook = XLSX.read(data);
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        excelRowsCache = XLSX.utils.sheet_to_json(firstSheet);
+
+        if (excelRowsCache.length === 0) {
+          alert("Planilha vazia!");
+          return;
+        }
+
+        const colunas = Object.keys(excelRowsCache[0]);
+        const selEnd = document.getElementById("colEndSelect");
+        const selBai = document.getElementById("colBairroSelect");
+        selEnd.innerHTML = colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+        selBai.innerHTML = `<option value="">Nenhum</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+        document.getElementById("excelMapper").style.display = "block";
+        return;
+      }
+    }
+
+    if (totalAdicionados > 0) {
+      mostrarStatus(`✅ Concluído! ${totalAdicionados} parada(s) extraída(s) dos arquivos!`);
+      setTimeout(() => mostrarStatus(""), 4000);
+    }
+  }
+
+  async function confirmarExcel() {
+    const colEnd = document.getElementById("colEndSelect").value;
+    const colBai = document.getElementById("colBairroSelect").value;
+    const itens = excelRowsCache.map(row => ({
+      logradouro_numero: String(row[colEnd] || ""),
+      bairro: colBai ? String(row[colBai] || "") : "",
+      plataforma_detectada: "Outra"
+    }));
+    document.getElementById("excelMapper").style.display = "none";
+    const qtd = await adicionarListaExtraida(itens);
+    mostrarStatus(`✅ ${qtd} paradas importadas da planilha!`);
+    setTimeout(() => mostrarStatus(""), 4000);
+  }
+
+  async function adicionarManual() {
+    const rua = document.getElementById("manRua").value.trim();
+    const bairro = document.getElementById("manBairro").value.trim();
+    if (!rua) return;
+    document.getElementById("manRua").value = "";
+    document.getElementById("manBairro").value = "";
+    await adicionarListaExtraida([{ logradouro_numero: rua, bairro: bairro, plataforma_detectada: "Outra" }]);
+    mostrarStatus("");
+  }
+
+  function distanciaMetros(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = x => x * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  let pontoPartidaUsado = null;
+
+  function obterGPSAtualPromise() {
+    return new Promise((resolve) => {
+      if (ultimaPosicaoGPS && ultimaPosicaoGPS.length === 2) {
+        resolve({ lat: ultimaPosicaoGPS[0], lon: ultimaPosicaoGPS[1] });
+        return;
+      }
+      if (!("geolocation" in navigator)) {
+        resolve(null);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          ultimaPosicaoGPS = [pos.coords.latitude, pos.coords.longitude];
+          resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+        },
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 }
+      );
+    });
+  }
+
+  // === CÁLCULO DE KM E TEMPO PELAS RUAS REAIS (OSRM) + FALLBACK ===
+  async function calcularDistanciaRuasReais(partida, rotaOrdenada) {
+    const pontos = [partida, ...rotaOrdenada];
+    let totalMetros = 0;
+    let totalSegundos = 0;
+    let usouRuasReais = false;
+    const trechosMetros = [];
+
+    for (let i = 1; i < pontos.length; i++) {
+      const m = distanciaMetros(pontos[i - 1].lat, pontos[i - 1].lon, pontos[i].lat, pontos[i].lon) * 1.35;
+      trechosMetros.push(m);
+      totalMetros += m;
+    }
+    totalSegundos = (totalMetros / 1000) * 140;
+
+    try {
+      const maxChunk = 25;
+      let metrosOSRM = 0;
+      let segundosOSRM = 0;
+      const trechosOSRM = [];
+
+      for (let start = 0; start < pontos.length - 1; start += (maxChunk - 1)) {
+        const slice = pontos.slice(start, start + maxChunk);
+        const coordsStr = slice.map(p => `${p.lon},${p.lat}`).join(";");
+        const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=false`;
+
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(tid);
+
+        if (!res.ok) throw new Error("OSRM indisponível");
+        const data = await res.json();
+        if (data.code !== "Ok" || !data.routes || !data.routes[0]) throw new Error("Sem rota OSRM");
+
+        const legs = data.routes[0].legs || [];
+        for (const leg of legs) {
+          metrosOSRM += leg.distance;
+          segundosOSRM += leg.duration;
+          trechosOSRM.push(leg.distance);
+        }
+      }
+
+      if (trechosOSRM.length === rotaOrdenada.length) {
+        totalMetros = metrosOSRM;
+        totalSegundos = segundosOSRM;
+        for (let i = 0; i < rotaOrdenada.length; i++) {
+          rotaOrdenada[i].kmTrecho = +(trechosOSRM[i] / 1000).toFixed(1);
+        }
+        usouRuasReais = true;
+      }
+    } catch (e) {
+      for (let i = 0; i < rotaOrdenada.length; i++) {
+        rotaOrdenada[i].kmTrecho = +(trechosMetros[i] / 1000).toFixed(1);
+      }
+    }
+
+    return {
+      kmTotal: +(totalMetros / 1000).toFixed(1),
+      minutosTotal: Math.max(1, Math.round(totalSegundos / 60)),
+      exato: usouRuasReais
+    };
+  }
+
+  function formatarTempo(minutos) {
+    if (minutos < 60) return `${minutos} min`;
+    const h = Math.floor(minutos / 60);
+    const m = minutos % 60;
+    return m > 0 ? `${h}h ${m}min` : `${h}h`;
+  }
+
+  async function calcularMelhorRota() {
+    const validos = pacotes.filter(p => p.lat !== null && p.lon !== null);
+    const semGps = pacotes.filter(p => p.lat === null || p.lon === null);
+
+    if (validos.length === 0) {
+      alert("Nenhum pacote com coordenadas GPS válidas para roteirizar.");
+      return;
+    }
+
+    const origemTipo = document.getElementById("origemTipoSelect").value;
+    let partida = null;
+
+    if (origemTipo === "GPS") {
+      mostrarStatus("📡 Obtendo sua localização GPS atual...");
+      partida = await obterGPSAtualPromise();
+      if (!partida) {
+        mostrarStatus("⚠️ GPS indisponível, usando endereço fixo das configurações...");
+        const endSaida = document.getElementById("saidaInput").value.trim();
+        partida = await buscarGPS(endSaida);
+      }
+    } else {
+      mostrarStatus("🏠 Buscando endereço fixo de saída...");
+      const endSaida = document.getElementById("saidaInput").value.trim();
+      partida = await buscarGPS(endSaida);
+    }
+
+    if (!partida || !partida.lat) partida = { lat: -20.8113, lon: -49.3758 };
+    pontoPartidaUsado = partida;
+
+    mostrarStatus("🚀 Otimizando sequência das paradas...");
+
+    let naoVisitados = [...validos];
+    let rota = [];
+    let atual = partida;
+
+    while (naoVisitados.length > 0) {
+      let melhorIdx = 0;
+      let menorDist = Infinity;
+      for (let i = 0; i < naoVisitados.length; i++) {
+        const d = distanciaMetros(atual.lat, atual.lon, naoVisitados[i].lat, naoVisitados[i].lon);
+        if (d < menorDist) {
+          menorDist = d;
+          melhorIdx = i;
+        }
+      }
+      const proximo = naoVisitados.splice(melhorIdx, 1)[0];
+      rota.push(proximo);
+      atual = proximo;
+    }
+
+    let melhorou = true;
+    while (melhorou && rota.length > 3) {
+      melhorou = false;
+      for (let i = 0; i < rota.length - 2; i++) {
+        for (let k = i + 2; k < rota.length; k++) {
+          const pA = i === 0 ? partida : rota[i - 1];
+          const pB = rota[i];
+          const pC = rota[k - 1];
+          const pD = rota[k];
+
+          const distAtual = distanciaMetros(pA.lat, pA.lon, pB.lat, pB.lon) + distanciaMetros(pC.lat, pC.lon, pD.lat, pD.lon);
+          const distNova  = distanciaMetros(pA.lat, pA.lon, pC.lat, pC.lon) + distanciaMetros(pB.lat, pB.lon, pD.lat, pD.lon);
+
+          if (distNova < distAtual - 10) {
+            const trechoInvertido = rota.slice(i, k).reverse();
+            rota.splice(i, k - i, ...trechoInvertido);
+            melhorou = true;
+          }
+        }
+      }
+    }
+
+    mostrarStatus("📏 Calculando quilometragem total pelas ruas...");
+    const metricas = await calcularDistanciaRuasReais(partida, rota);
+    metricasRotaCache = metricas;
+
+    rota.forEach((p, idx) => p.ordem = idx + 1);
+    semGps.forEach((p, idx) => {
+      p.ordem = rota.length + idx + 1;
+      p.kmTrecho = null;
+    });
+
+    pacotes = [...rota, ...semGps];
+    salvarPacotes();
+    document.getElementById("tipBanner").style.display = "block";
+    mostrarStatus("");
+    renderizarLista();
+  }
+
+  function marcarEntregue(idx) {
+    pacotes[idx].entregue = !pacotes[idx].entregue;
+    salvarPacotes();
+    renderizarLista();
+  }
+
+  function removerPacote(idx) {
+    pacotes.splice(idx, 1);
+    salvarPacotes();
+    renderizarLista();
+  }
+
+  function limparTudo() {
+    if (confirm("Apagar todos os pacotes da lista atual?")) {
+      pacotes = [];
+      metricasRotaCache = null;
+      salvarPacotes();
+      document.getElementById("tipBanner").style.display = "none";
+      document.getElementById("rotasGeraisBox").style.display = "none";
+      document.getElementById("mapaBox").style.display = "none";
+      document.getElementById("routeMetricsBox").classList.remove("visible");
+      renderizarLista();
+    }
+  }
+
+  function atualizarPainelMetricas() {
+    const box = document.getElementById("routeMetricsBox");
+    const badgeMapa = document.getElementById("mapaKmBadge");
+    const pendentes = pacotes.filter(p => !p.entregue);
+
+    if (!metricasRotaCache || pacotes.length === 0) {
+      box.classList.remove("visible");
+      if (badgeMapa) badgeMapa.innerText = "";
+      return;
+    }
+
+    const kmFormatado = metricasRotaCache.kmTotal.toFixed(1).replace(".", ",") + " km";
+    document.getElementById("metricKmTotal").innerText = kmFormatado;
+    document.getElementById("metricKmTipo").innerText = metricasRotaCache.exato ? "Distância Ruas" : "Distância Estim.";
+    document.getElementById("metricTempoTotal").innerText = formatarTempo(metricasRotaCache.minutosTotal);
+    document.getElementById("metricParadasRest").innerText = `${pendentes.length}/${pacotes.length}`;
+    box.classList.add("visible");
+
+    if (badgeMapa) {
+      badgeMapa.innerText = `• ${kmFormatado} (${formatarTempo(metricasRotaCache.minutosTotal)})`;
+    }
+  }
+
+  function renderizarLista() {
+    document.getElementById("totalCargaTexto").innerText = `📋 Carga Total: ${pacotes.length} pacote(s)`;
+    const resumoDiv = document.getElementById("resumoPlataformas");
+
+    atualizarPainelMetricas();
+
+    if (pacotes.length === 0) {
+      resumoDiv.innerText = "Nenhum pacote carregado ainda.";
+      document.getElementById("listaEntregas").innerHTML = "";
+      document.getElementById("rotasGeraisBox").style.display = "none";
+      document.getElementById("mapaBox").style.display = "none";
+      return;
+    }
+
+    atualizarMapaInterativo();
+
+    const pendentes = pacotes.filter(p => !p.entregue);
+    const boxGerais = document.getElementById("rotasGeraisBox");
+    const divLotes = document.getElementById("botoesLotesMaps");
+    const divWaze = document.getElementById("botaoProximoWaze");
+
+    if (pendentes.length > 0) {
+      boxGerais.style.display = "block";
+      const tamanhoLote = 10;
+      let htmlBotoes = "";
+
+      for (let i = 0; i < pendentes.length; i += tamanhoLote) {
+        const chunk = pendentes.slice(i, i + tamanhoLote);
+        const coords = chunk.map(p => (p.lat && p.lon) ? `${p.lat},${p.lon}` : encodeURIComponent(`${p.endereco}, ${p.cidade}`));
+        const destinoFinal = coords[coords.length - 1];
+        const waypoints = coords.slice(0, -1).join("|");
+
+        let urlMultiMaps = `https://www.google.com/maps/dir/?api=1&destination=${destinoFinal}&travelmode=driving`;
+        if (waypoints) {
+          urlMultiMaps += `&waypoints=${waypoints}`;
+        }
+
+        const inicioNum = chunk[0].ordem || chunk[0].temp;
+        const fimNum = chunk[chunk.length - 1].ordem || chunk[chunk.length - 1].temp;
+        const labelLote = chunk.length === 1
+          ? `🗺️ Abrir Parada #${inicioNum} no Google Maps`
+          : `🗺️ Rota Completa Maps: Paradas #${inicioNum} até #${fimNum} (${chunk.length} paradas)`;
+
+        htmlBotoes += `<a class="btn btn-accent" href="${urlMultiMaps}" target="_blank" style="text-decoration:none; font-size:0.88rem;">${labelLote}</a>`;
+      }
+      divLotes.innerHTML = htmlBotoes;
+
+      const prox = pendentes[0];
+      const proxNum = prox.ordem || prox.temp;
+      const proxQuery = encodeURIComponent(`${prox.endereco}, ${prox.cidade}`);
+      const urlProxWaze = (prox.lat && prox.lon)
+        ? `https://waze.com/ul?ll=${prox.lat},${prox.lon}&navigate=yes`
+        : `https://waze.com/ul?q=${proxQuery}&navigate=yes`;
+
+      divWaze.innerHTML = `<a class="btn" href="${urlProxWaze}" target="_blank" style="text-decoration:none; background:#33ccff; color:#0d1117; font-size:0.88rem;">🚗 Waze: Ir para Próxima (#${proxNum} - ${prox.endereco})</a>`;
+    } else {
+      boxGerais.style.display = "none";
+    }
+
+    const counts = {};
+    pacotes.forEach(p => counts[p.plataforma] = (counts[p.plataforma] || 0) + 1);
+    resumoDiv.innerText = Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(" | ");
+
+    const container = document.getElementById("listaEntregas");
+    container.innerHTML = pacotes.map((p, idx) => {
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const num = p.ordem || p.temp;
+      const titulo = p.entregue ? `✅ Entregue (${info.sigla})` : `#${num} - ${info.sigla} ${info.icone}`;
+      const query = encodeURIComponent(`${p.endereco}, ${p.cidade}`);
+
+      const urlWaze = (p.lat && p.lon)
+        ? `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`
+        : `https://waze.com/ul?q=${query}&navigate=yes`;
+
+      const urlMaps = (p.lat && p.lon)
+        ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`
+        : `https://www.google.com/maps/dir/?api=1&destination=${query}`;
+
+      let trechoBadge = "";
+      if (p.kmTrecho !== null && p.kmTrecho !== undefined && !p.entregue) {
+        const kmStr = p.kmTrecho.toFixed(1).replace(".", ",");
+        trechoBadge = `<div class="trecho-tag">📏 +${kmStr} km até esta parada</div>`;
+      }
+
+      let avisoGps = "";
+      if (!p.lat || !p.lon) {
+        avisoGps = `<div class="gps-warning">⚠️ Sem coordenadas (busca por texto no Waze/Maps)</div>`;
+      } else if (p.precisaoGps === "via") {
+        avisoGps = `<div style="color:#e3b341; font-size:0.75rem; font-weight:600; margin-bottom:8px;">📍 Posicionado na via (incluído na rota; navegação abre o nº exato)</div>`;
+      } else if (p.precisaoGps === "bairro") {
+        avisoGps = `<div style="color:#e3b341; font-size:0.75rem; font-weight:600; margin-bottom:8px;">📍 Posicionado pelo bairro (incluído na rota; navegação abre o nº exato)</div>`;
+      }
+
+      return `
+        <div class="stop-item ${p.entregue ? "done" : ""}">
+          <div class="stop-top">
+            <span class="stop-badge">${titulo}</span>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <label class="chk-label">
+                <input type="checkbox" ${p.entregue ? "checked" : ""} onchange="marcarEntregue(${idx})"> Entregue
+              </label>
+              <button onclick="removerPacote(${idx})" style="background:none; border:none; color:#8b949e; cursor:pointer; font-size:1rem;">✕</button>
+            </div>
+          </div>
+          ${trechoBadge}
+          <div class="stop-address">${p.endereco}</div>
+          <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
+          ${avisoGps}
+          <div class="nav-grid">
+            <a class="nav-btn" href="${urlWaze}" target="_blank">🚗 Abrir no Waze</a>
+            <a class="nav-btn" href="${urlMaps}" target="_blank">🗺️ Abrir no Maps</a>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // === MAPA INTERATIVO (LEAFLET) + GPS TEMPO REAL + EXPORTAÇÃO KML/GPX ===
+  let mapaLeaflet = null;
+  let camadaRota = null;
+  let marcadorUsuario = null;
+  let ultimaPosicaoGPS = null;
+
+  function iniciarWatchGPS() {
+    if (!("geolocation" in navigator)) return;
+    navigator.geolocation.watchPosition(
+      (pos) => {
+        ultimaPosicaoGPS = [pos.coords.latitude, pos.coords.longitude];
+        if (mapaLeaflet) {
+          if (!marcadorUsuario) {
+            const gpsIcon = L.divIcon({ className: "gps-pin", iconSize: [16, 16] });
+            marcadorUsuario = L.marker(ultimaPosicaoGPS, { icon: gpsIcon }).addTo(mapaLeaflet).bindPopup("📍 Você está aqui");
+          } else {
+            marcadorUsuario.setLatLng(ultimaPosicaoGPS);
+          }
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+  }
+
+  function centralizarNoMeuGPS() {
+    if (ultimaPosicaoGPS && mapaLeaflet) {
+      mapaLeaflet.setView(ultimaPosicaoGPS, 15);
+    } else if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition((pos) => {
+        ultimaPosicaoGPS = [pos.coords.latitude, pos.coords.longitude];
+        if (mapaLeaflet) mapaLeaflet.setView(ultimaPosicaoGPS, 15);
+      }, () => alert("Ative a localização (GPS) do celular para centralizar."));
+    }
+  }
+
+  function atualizarMapaInterativo() {
+    const validos = pacotes.filter(p => p.lat !== null && p.lon !== null && !p.entregue);
+    const mapaBox = document.getElementById("mapaBox");
+
+    if (validos.length === 0) {
+      mapaBox.style.display = "none";
+      return;
+    }
+
+    mapaBox.style.display = "block";
+
+    if (!mapaLeaflet) {
+      mapaLeaflet = L.map("mapaContainer").setView([validos[0].lat, validos[0].lon], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "© OpenStreetMap"
+      }).addTo(mapaLeaflet);
+      camadaRota = L.layerGroup().addTo(mapaLeaflet);
+      iniciarWatchGPS();
+    }
+
+    setTimeout(() => mapaLeaflet.invalidateSize(), 200);
+    camadaRota.clearLayers();
+
+    const latlngs = [];
+    validos.forEach((p, idx) => {
+      const coord = [p.lat, p.lon];
+      latlngs.push(coord);
+      const num = p.ordem || p.temp;
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const isNext = (idx === 0);
+
+      const pinIcon = L.divIcon({
+        className: `custom-pin ${isNext ? "next-pin" : ""}`,
+        html: `${num}`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14]
+      });
+
+      const urlWaze = `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`;
+      const urlMaps = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
+      const kmInfo = (p.kmTrecho !== null && p.kmTrecho !== undefined)
+        ? `<br><span style="color:#1f6feb; font-size:11px; font-weight:bold;">📏 +${p.kmTrecho.toFixed(1).replace(".", ",")} km</span>`
+        : "";
+
+      const popupHtml = `
+        <div style="color:#111; font-family:sans-serif; min-width:170px;">
+          <strong>#${num} - ${info.sigla}</strong>${kmInfo}<br>
+          <span style="font-size:12px;">${p.endereco}</span><br><br>
+          <a href="${urlWaze}" target="_blank" style="display:inline-block; background:#33ccff; color:#000; padding:5px 8px; border-radius:5px; text-decoration:none; font-weight:bold; font-size:12px; margin-right:4px;">🚗 Waze</a>
+          <a href="${urlMaps}" target="_blank" style="display:inline-block; background:#1f6feb; color:#fff; padding:5px 8px; border-radius:5px; text-decoration:none; font-weight:bold; font-size:12px;">🗺️ Maps</a>
+        </div>
+      `;
+
+      L.marker(coord, { icon: pinIcon }).addTo(camadaRota).bindPopup(popupHtml);
+    });
+
+    if (pontoPartidaUsado && pontoPartidaUsado.lat && latlngs.length > 0) {
+      const startCoord = [pontoPartidaUsado.lat, pontoPartidaUsado.lon];
+      L.polyline([startCoord, latlngs[0]], { color: "#2ea043", weight: 4, opacity: 0.9, dashArray: "5, 6" }).addTo(camadaRota);
+    }
+    if (latlngs.length > 1) {
+      L.polyline(latlngs, { color: "#1f6feb", weight: 4, opacity: 0.85, dashArray: "8, 6" }).addTo(camadaRota);
+    }
+
+    const bounds = L.latLngBounds(latlngs);
+    mapaLeaflet.fitBounds(bounds, { padding: [30, 30] });
+  }
+
+  function baixarArquivoTexto(conteudo, nomeArquivo, mime) {
+    const blob = new Blob([conteudo], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = nomeArquivo;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function exportarKML() {
+    const validos = pacotes.filter(p => p.lat !== null && p.lon !== null && !p.entregue);
+    if (validos.length === 0) return alert("Nenhuma parada com GPS válido para exportar.");
+
+    const placemarks = validos.map(p => {
+      const num = p.ordem || p.temp;
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const nome = `#${num} - ${info.sigla} (${p.endereco})`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const desc = `${p.plataforma} - Bairro: ${p.bairro || ""}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `    <Placemark>
+      <name>${nome}</name>
+      <description>${desc}</description>
+      <Point><coordinates>${p.lon},${p.lat},0</coordinates></Point>
+    </Placemark>`;
+    }).join("\n");
+
+    const lineCoords = validos.map(p => `${p.lon},${p.lat},0`).join(" ");
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Rota Entregas (${validos.length} paradas)</name>
+${placemarks}
+    <Placemark>
+      <name>Trajeto Completo</name>
+      <LineString><coordinates>${lineCoords}</coordinates></LineString>
+    </Placemark>
+  </Document>
+</kml>`;
+
+    baixarArquivoTexto(kml, "rota_entregas.kml", "application/vnd.google-earth.kml+xml");
+  }
+
+  async function obterGeometriaRuasOSRM(pontos) {
+    const maxChunk = 25;
+    let coordenadasTrajeto = [];
+    for (let start = 0; start < pontos.length - 1; start += (maxChunk - 1)) {
+      const slice = pontos.slice(start, start + maxChunk);
+      const coordsStr = slice.map(p => `${p.lon},${p.lat}`).join(";");
+      const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`;
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(tid);
+      if (!res.ok) throw new Error("OSRM indisponível");
+      const data = await res.json();
+      if (data.code !== "Ok" || !data.routes || !data.routes[0]) throw new Error("Sem rota");
+      const coords = data.routes[0].geometry.coordinates || [];
+      if (start > 0 && coords.length > 0) coords.shift();
+      coordenadasTrajeto.push(...coords);
+    }
+    return coordenadasTrajeto;
+  }
+
+  async function exportarGPX() {
+    const validos = pacotes.filter(p => p.lat !== null && p.lon !== null && !p.entregue);
+    if (validos.length === 0) return alert("Nenhuma parada com GPS válido para exportar.");
+
+    mostrarStatus("🗺️ Gerando arquivo .GPX com traçado real pelas ruas...");
+
+    const wpts = validos.map(p => {
+      const num = p.ordem || p.temp;
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const nome = `#${num} - ${info.sigla} - ${p.endereco}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      return `  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></wpt>`;
+    }).join("\n");
+
+    const pontosRota = (pontoPartidaUsado && pontoPartidaUsado.lat) ? [pontoPartidaUsado, ...validos] : validos;
+    let trkpts = "";
+
+    try {
+      const coordsRuas = await obterGeometriaRuasOSRM(pontosRota);
+      if (coordsRuas.length > 0) {
+        trkpts = coordsRuas.map(c => `      <trkpt lat="${c[1]}" lon="${c[0]}"></trkpt>`).join("\n");
+      }
+    } catch (e) {
+      trkpts = pontosRota.map(p => `      <trkpt lat="${p.lat}" lon="${p.lon}"></trkpt>`).join("\n");
+    }
+
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1">
+${wpts}
+  <trk>
+    <name>Rota Completa pelas Ruas</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+
+    mostrarStatus("");
+    baixarArquivoTexto(gpx, "rota_entregas.gpx", "application/gpx+xml");
+  }
+</script>
+</body>
+</html>
