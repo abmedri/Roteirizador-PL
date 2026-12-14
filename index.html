@@ -1239,8 +1239,7 @@
         const ext = item.extratags || {};
         const isCommercialOSM = Boolean(
           ext.shop || ext.office || ext.industrial || ext.craft ||
-          (ext.amenity && !["parking", "bench", "waste_basket", "fountain"].includes(ext.amenity)) ||
-          ["shop", "office", "amenity", "industrial", "craft"].includes(item.class)
+          ["shop", "office", "industrial", "craft"].includes(item.class)
         );
         const horarioOSM = ext.opening_hours ? formatarOpeningHoursOSM(ext.opening_hours) : "";
         const nomeLocalOSM = (item.namedetails && item.namedetails.name) ? item.namedetails.name : "";
@@ -1269,6 +1268,18 @@
     const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
     let res = await consultarNominatim(c1);
     if (res) return { ...res, precisao: "exata" };
+
+    // Tenta alternar Rua <-> Avenida (ex: "Rua Mirassolândia" -> "Avenida Mirassolândia")
+    let ruaAlt = "";
+    if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
+    else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
+
+    if (ruaAlt) {
+      await sleep(1050);
+      const cAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
+      res = await consultarNominatim(cAlt);
+      if (res) return { ...res, precisao: "exata" };
+    }
 
     if (bairroNorm) {
       await sleep(1050);
@@ -1492,7 +1503,7 @@
         REGRA DE PRIORIDADE DE ENDEREÇO:
         1) Leia sempre o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" primeiro. Se houver menção a "LOCAL DE ENTREGA", "ENTREGAR EM" ou um endereço diferente do cadastro, USE ESSE ENDEREÇO DA OBSERVAÇÃO e descarte o endereço de faturamento do quadro Destinatário.
         2) Caso não exista endereço nas observações, use o endereço do quadro "DESTINATÁRIO / REMETENTE" (ignore sempre o emitente/remetente no topo da nota).
-        Verifique também se o destinatário é empresa/comércio/clínica/fábrica/loja pelo nome ou CNPJ (eh_comercio: true/false) e extraia qualquer horário de funcionamento ou janela de recebimento (ex: "08:00-18:00" ou "Horário comercial").
+        Verifique também se o destinatário é empresa/comércio/clínica/fábrica/loja pelo nome ou CNPJ (eh_comercio: true apenas se for CNPJ/empresa; se for CPF/pessoa física ou disser "entrega residencial", eh_comercio: false) e extraia qualquer horário de funcionamento ou janela de recebimento (ex: "08:00-18:00").
         Identifique a plataforma pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
         Retorne estritamente uma LISTA JSON:
         [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee", "eh_comercio": false, "horario_funcionamento": ""}]`;
@@ -1846,7 +1857,12 @@
 
       for (let i = 0; i < pendentes.length; i += tamanhoLote) {
         const chunk = pendentes.slice(i, i + tamanhoLote);
-        const coords = chunk.map(p => (p.lat && p.lon) ? `${p.lat},${p.lon}` : encodeURIComponent(`${p.endereco}, ${p.cidade}`));
+        const coords = chunk.map(p => {
+          const usarTxt = !p.lat || !p.lon || p.precisaoGps === "via" || p.precisaoGps === "bairro";
+          return !usarTxt
+            ? `${p.lat},${p.lon}`
+            : encodeURIComponent(p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`);
+        });
         const destinoFinal = coords[coords.length - 1];
         const waypoints = coords.slice(0, -1).join("|");
 
@@ -1867,8 +1883,11 @@
 
       const prox = pendentes[0];
       const proxNum = prox.ordem || prox.temp;
-      const proxQuery = encodeURIComponent(`${prox.endereco}, ${prox.cidade}`);
-      const urlProxWaze = (prox.lat && prox.lon)
+      const proxUsarTxt = !prox.lat || !prox.lon || prox.precisaoGps === "via" || prox.precisaoGps === "bairro";
+      const proxQuery = encodeURIComponent(
+        prox.bairro ? `${prox.endereco}, ${prox.bairro}, ${prox.cidade}` : `${prox.endereco}, ${prox.cidade}`
+      );
+      const urlProxWaze = !proxUsarTxt
         ? `https://waze.com/ul?ll=${prox.lat},${prox.lon}&navigate=yes`
         : `https://waze.com/ul?q=${proxQuery}&navigate=yes`;
 
@@ -1888,13 +1907,18 @@
       const titulo = p.entregue ? `✅ Entregue (${info.sigla})` : `#${num} - ${info.sigla} ${info.icone}`;
       const query = encodeURIComponent(`${p.endereco}, ${p.cidade}`);
 
-      const urlWaze = (p.lat && p.lon)
-        ? `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`
-        : `https://waze.com/ul?q=${query}&navigate=yes`;
+      const usarTextoNaNavegacao = !p.lat || !p.lon || p.precisaoGps === "via" || p.precisaoGps === "bairro";
+      const queryCompleta = encodeURIComponent(
+        p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`
+      );
 
-      const urlMaps = (p.lat && p.lon)
+      const urlWaze = !usarTextoNaNavegacao
+        ? `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`
+        : `https://waze.com/ul?q=${queryCompleta}&navigate=yes`;
+
+      const urlMaps = !usarTextoNaNavegacao
         ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`
-        : `https://www.google.com/maps/dir/?api=1&destination=${query}`;
+        : `https://www.google.com/maps/dir/?api=1&destination=${queryCompleta}`;
 
       let trechoBadge = "";
       if (p.kmTrecho !== null && p.kmTrecho !== undefined && !p.entregue) {
