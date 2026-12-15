@@ -1203,43 +1203,79 @@
       .replace(/^R\.?\s+/i, "Rua ")
       .replace(/^Al\.?\s+/i, "Alameda ")
       .replace(/^Trav\.?\s+/i, "Travessa ")
+      .replace(/^Tv\.?\s+/i, "Travessa ")
       .replace(/^Pç\.?\s+/i, "Praça ")
+      .replace(/^Pr\.?\s+/i, "Praça ")
+      .replace(/^Rod\.?\s+/i, "Rodovia ")
+      .replace(/^Est\.?\s+/i, "Estrada ")
       .replace(/^Dr\.?\s+/i, "Doutor ")
       .replace(/^Prof\.?\s+/i, "Professor ")
+      .replace(/^Pres\.?\s+/i, "Presidente ")
+      .replace(/^Gen\.?\s+/i, "General ")
+      .replace(/^Cel\.?\s+/i, "Coronel ")
+      .replace(/^Maj\.?\s+/i, "Major ")
+      .replace(/^Cap\.?\s+/i, "Capitão ")
+      .replace(/^Eng\.?\s+/i, "Engenheiro ")
       .replace(/^Nossa\s+Sra\.?\s+/i, "Nossa Senhora ")
+      .replace(/^N\.?\s*Sra\.?\s+/i, "Nossa Senhora ")
+      .replace(/^Sta\.?\s+/i, "Santa ")
+      .replace(/^Sto\.?\s+/i, "Santo ")
+      .replace(/^S\.?\s+/i, "São ")
       .replace(/^Jd\.?\s+/i, "Jardim ")
       .replace(/^Pq\.?\s+/i, "Parque ")
       .replace(/^Vl\.?\s+/i, "Vila ")
+      .replace(/^Cj\.?\s+/i, "Conjunto ")
+      .replace(/^Res\.?\s+/i, "Residencial ")
+      .replace(/^Lot\.?\s+/i, "Loteamento ")
       .trim();
   }
 
-  // Separa "RUA JOSE TEBAR - DE 500/501 AO FIM, 960, CASA" em:
-  // logradouro: "Rua Jose Tebar", numero: "960", complemento: "CASA", enderecoLimpo: "Rua Jose Tebar, 960"
+  // Limpeza agressiva: separa logradouro, número e remove complementos, blocos, aptos, CEPs e ruídos
   function decomporEndereco(enderecoBruto) {
-    let raw = String(enderecoBruto || "").replace(/\s+/g, " ").trim();
+    let raw = String(enderecoBruto || "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    // Remove CEP embutido (ex: 15000-000 ou CEP: 15000000)
+    raw = raw.replace(/\b(?:cep\s*:?\s*)?\d{5}-?\d{3}\b/gi, "").trim();
+
     // Remove faixas DNE/Correios como "- DE 500/501 AO FIM", "- ate 3900/3901", "- lado par"
     raw = raw.replace(/\s*-\s*(?:de\s+\d+(?:\/\d+)?\s+ao\s+fim|at[eé]\s+\d+(?:\/\d+)?|lado\s+(?:par|[ií]mpar))\b/gi, "").trim();
 
-    let complemento = "";
+    // Remove observações entre parênteses (ex: "(Portão azul)", "(Fundos)")
+    let obsParenteses = [];
+    raw = raw.replace(/\(([^)]+)\)/g, (_, inner) => {
+      obsParenteses.push(inner.trim());
+      return "";
+    }).trim();
+
+    let complemento = obsParenteses.join(" • ");
     let semComplemento = raw;
 
-    // Caso 1: "Rua X, 123, CASA / AP 10 / NULL"
-    const mVirgula = raw.match(/^([^,]+?),\s*(\d+|s\/?n)\b(?:\s*[,\-/\\]\s*(.+))?$/i);
+    // Caso 1: "Rua X, 123, CASA / AP 10 / BLOCO B"
+    const mVirgula = raw.match(/^([^,]+?),\s*(\d+|s\/?n)\b(?:\s*[,\-\/\\]\s*(.+))?$/i);
     if (mVirgula) {
       semComplemento = mVirgula[2].toUpperCase().replace("/", "") === "SN"
         ? mVirgula[1].trim()
         : `${mVirgula[1].trim()}, ${mVirgula[2].trim()}`;
-      complemento = (mVirgula[3] || "").trim();
+      if (mVirgula[3]) complemento = [complemento, mVirgula[3].trim()].filter(Boolean).join(" • ");
     } else {
-      // Caso 2: "Rua X 123 CASA"
-      const mEspaco = raw.match(/^(.+?)\s+(\d+)(?:\s*[,\-/\\]\s*(.+))?$/);
+      // Caso 2: "Rua X 123 CASA / APTO 4 / BL 2"
+      const mEspaco = raw.match(/^(.+?)\s+(\d+)(?:\s*[,\-\/\\\s]\s*(.+))?$/);
       if (mEspaco) {
         semComplemento = `${mEspaco[1].trim()}, ${mEspaco[2].trim()}`;
-        complemento = (mEspaco[3] || "").trim();
+        if (mEspaco[3]) complemento = [complemento, mEspaco[3].trim()].filter(Boolean).join(" • ");
       }
     }
 
-    // Limpa valores vazios / lixo tipo "NULL" ou "S/N" isolado no complemento
+    // Limpeza agressiva de sufixos residuais no endereço base (Apto, Bloco, Casa, Fundos, Loja, Sala, Km, Lote, Quadra)
+    semComplemento = semComplemento
+      .replace(/\b(?:apto?|apartamento|bloco|bl|casa|cs|fundos|frente|loja|lj|sala|sl|andar|torre|quadra|qd|lote|lt|galp[aã]o|box|port[aã]o|condom[ií]nio|cond)\b.*$/i, "")
+      .replace(/[,\-\/\\]+$/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
     if (/^(null|none|undefined|n\/a|s\/n|-|\.)$/i.test(complemento)) {
       complemento = "";
     }
@@ -1280,54 +1316,111 @@
     return "";
   }
 
+  // Fila controlada para o Nominatim (usado APENAS como fallback quando o Photon não acha)
+  let nominatimLock = Promise.resolve();
+  let ultimoCallNominatim = 0;
+
   async function consultarNominatim(query, paramsExtras = "") {
-    try {
-      const base = paramsExtras
-        ? `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&${paramsExtras}`
-        : `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&q=${encodeURIComponent(query)}`;
-      const res = await fetch(base, { headers: { "Accept-Language": "pt-BR" } });
-      const data = await res.json();
-      if (data && data.length > 0) {
-        const item = data[0];
-        const ext = item.extratags || {};
-        const addr = item.address || {};
-        const isCommercialOSM = Boolean(
-          ext.shop || ext.office || ext.industrial || ext.craft ||
-          ["shop", "office", "industrial", "craft"].includes(item.class)
-        );
-        const horarioOSM = ext.opening_hours ? formatarOpeningHoursOSM(ext.opening_hours) : "";
-        const nomeLocalOSM = (item.namedetails && item.namedetails.name) ? item.namedetails.name : "";
-        return {
-          lat: parseFloat(item.lat),
-          lon: parseFloat(item.lon),
-          temNumeroExato: Boolean(addr.house_number),
-          ehComercioOSM: isCommercialOSM,
-          horarioOSM: horarioOSM,
-          nomeLocalOSM: nomeLocalOSM
-        };
-      }
-    } catch (e) {}
-    return null;
+    const executar = async () => {
+      const agora = Date.now();
+      const espera = Math.max(0, 650 - (agora - ultimoCallNominatim));
+      if (espera > 0) await sleep(espera);
+      ultimoCallNominatim = Date.now();
+
+      try {
+        const base = paramsExtras
+          ? `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&${paramsExtras}`
+          : `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&q=${encodeURIComponent(query)}`;
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(base, { headers: { "Accept-Language": "pt-BR" }, signal: controller.signal });
+        clearTimeout(tid);
+        const data = await res.json();
+        if (data && data.length > 0) {
+          const item = data[0];
+          const ext = item.extratags || {};
+          const addr = item.address || {};
+          const isCommercialOSM = Boolean(
+            ext.shop || ext.office || ext.industrial || ext.craft ||
+            ["shop", "office", "industrial", "craft"].includes(item.class)
+          );
+          const horarioOSM = ext.opening_hours ? formatarOpeningHoursOSM(ext.opening_hours) : "";
+          const nomeLocalOSM = (item.namedetails && item.namedetails.name) ? item.namedetails.name : "";
+          return {
+            lat: parseFloat(item.lat),
+            lon: parseFloat(item.lon),
+            temNumeroExato: Boolean(addr.house_number),
+            ehComercioOSM: isCommercialOSM,
+            horarioOSM: horarioOSM,
+            nomeLocalOSM: nomeLocalOSM
+          };
+        }
+      } catch (e) {}
+      return null;
+    };
+
+    const resPromise = nominatimLock.then(executar, executar);
+    nominatimLock = resPromise.catch(() => {});
+    return resPromise;
   }
 
-  async function consultarPhoton(query, numeroEsperado = "") {
+  function normalizarComparacao(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  async function consultarPhoton(query, numeroEsperado = "", logradouroEsperado = "", cidadeEsperada = "") {
     try {
-      const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=3&lang=pt`;
-      const res = await fetch(url);
+      const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=5&lang=pt`;
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(tid);
       const data = await res.json();
       if (data && data.features && data.features.length > 0) {
-        let escolhido = data.features[0];
+        const cidadeAlvo = normalizarComparacao(cidadeEsperada.split(",")[0]);
+        const ruaAlvo = normalizarComparacao(logradouroEsperado).replace(/^(rua|avenida|alameda|travessa|praca|rodovia|estrada)\s+/, "");
+
+        // Filtra candidatos da mesma cidade quando informada
+        let candidatos = data.features.filter(f => {
+          const p = f.properties || {};
+          if (!cidadeAlvo) return true;
+          const cidFeat = normalizarComparacao(p.city || p.town || p.village || p.municipality || p.county || "");
+          return !cidFeat || cidFeat.includes(cidadeAlvo) || cidadeAlvo.includes(cidFeat);
+        });
+        if (candidatos.length === 0) candidatos = data.features;
+
+        let escolhido = candidatos[0];
+        let matchExatoNumero = false;
+
         if (numeroEsperado) {
-          const comNum = data.features.find(f => f.properties && String(f.properties.housenumber || "") === String(numeroEsperado));
-          if (comNum) escolhido = comNum;
+          const comNum = candidatos.find(f => {
+            const p = f.properties || {};
+            return String(p.housenumber || "").trim() === String(numeroEsperado).trim();
+          });
+          if (comNum) {
+            escolhido = comNum;
+            matchExatoNumero = true;
+          }
         }
+
         const props = escolhido.properties || {};
         const coords = escolhido.geometry?.coordinates || [];
-        if (coords.length >= 2 && (props.street || props.name)) {
+        const ruaFeat = normalizarComparacao(props.street || props.name || "");
+        const viaBate = !ruaAlvo || ruaFeat.includes(ruaAlvo) || ruaAlvo.includes(ruaFeat);
+
+        if (coords.length >= 2 && (props.street || props.name) && viaBate) {
+          const temNumero = matchExatoNumero || (!numeroEsperado && Boolean(props.street));
           return {
             lat: parseFloat(coords[1]),
             lon: parseFloat(coords[0]),
-            temNumeroExato: Boolean(props.housenumber),
+            temNumeroExato: temNumero,
+            viaConfirmada: viaBate,
             ehComercioOSM: Boolean(props.osm_key && ["shop", "office", "industrial", "craft"].includes(props.osm_key)),
             horarioOSM: "",
             nomeLocalOSM: props.name || ""
@@ -1338,11 +1431,11 @@
     return null;
   }
 
-  const geoCacheLocal = JSON.parse(localStorage.getItem("rot_geocache_v2") || "{}");
+  const geoCacheLocal = JSON.parse(localStorage.getItem("rot_geocache_v3") || "{}");
   function salvarGeoCache(chave, valor) {
     if (!valor || !valor.lat) return;
     geoCacheLocal[chave] = valor;
-    try { localStorage.setItem("rot_geocache_v2", JSON.stringify(geoCacheLocal)); } catch (e) {}
+    try { localStorage.setItem("rot_geocache_v3", JSON.stringify(geoCacheLocal)); } catch (e) {}
   }
 
   async function buscarGPS(enderecoCompleto, rua = "", bairro = "", cidade = "") {
@@ -1358,85 +1451,79 @@
     }
 
     if (!rua) {
-      let resSimples = await consultarPhoton(ruaNorm, numStr);
+      let resSimples = await consultarPhoton(ruaNorm, numStr, semNumero, cidade);
       if (!resSimples) resSimples = await consultarNominatim(ruaNorm);
       const out = resSimples ? { ...resSimples, precisao: "exata" } : { lat: null, lon: null, precisao: "nenhuma" };
       salvarGeoCache(cacheKey, out);
       return out;
     }
 
-    let ruaAlt = "";
-    if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
-    else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
+    // 1. FAST-PATH PHOTON (endereços limpos): aceita o 1º resultado exato e pula o Nominatim
+    const qPhotonDireto = `${ruaNorm}, ${cidade}`;
+    let resPhoton = await consultarPhoton(qPhotonDireto, numStr, semNumero, cidade);
 
-    // 1. Photon com endereço limpo (sem complemento e sem faixa DNE)
-    const qPhoton1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
-    let resPhoton = await consultarPhoton(qPhoton1, numStr);
+    // Aceita imediatamente se achou número exato OU se achou a via confirmada no Photon (evita lentidão do Nominatim)
     if (resPhoton && resPhoton.temNumeroExato) {
       const out = { ...resPhoton, precisao: "exata" };
       salvarGeoCache(cacheKey, out);
       return out;
     }
 
-    // 1b. Photon sem o bairro (evita falha quando o nome do loteamento no CSV difere do OSM)
-    if (bairroNorm) {
-      const resPhotonSemBairro = await consultarPhoton(`${ruaNorm}, ${cidade}`, numStr);
-      if (resPhotonSemBairro && resPhotonSemBairro.temNumeroExato) {
-        const out = { ...resPhotonSemBairro, precisao: "exata" };
-        salvarGeoCache(cacheKey, out);
-        return out;
-      }
-      if (!resPhoton && resPhotonSemBairro) resPhoton = resPhotonSemBairro;
-    }
-
-    if (ruaAlt && (!resPhoton || !resPhoton.temNumeroExato)) {
-      const qPhotonAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
-      const resPhotonAlt = await consultarPhoton(qPhotonAlt, numStr);
-      if (resPhotonAlt && resPhotonAlt.temNumeroExato) {
-        const out = { ...resPhotonAlt, precisao: "exata" };
-        salvarGeoCache(cacheKey, out);
-        return out;
-      }
-      if (!resPhoton && resPhotonAlt) resPhoton = resPhotonAlt;
-    }
-
-    // Se tem número específico e o Photon só achou a rua genérica, tenta Nominatim estruturado/direto para pegar o número exato
-    if (numStr && (!resPhoton || !resPhoton.temNumeroExato)) {
-      const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
-      let resNom = await consultarNominatim(c1);
-      if (!resNom && bairroNorm) {
-        await sleep(350);
-        resNom = await consultarNominatim(`${ruaNorm}, ${cidade}`);
-      }
-      if (resNom && (resNom.temNumeroExato || !resPhoton)) {
-        const out = { ...resNom, precisao: resNom.temNumeroExato ? "exata" : "via" };
+    // 1b. Tenta Photon com bairro caso não tenha vindo direto
+    if (!resPhoton && bairroNorm) {
+      resPhoton = await consultarPhoton(`${ruaNorm}, ${bairroNorm}, ${cidade}`, numStr, semNumero, cidade);
+      if (resPhoton && resPhoton.temNumeroExato) {
+        const out = { ...resPhoton, precisao: "exata" };
         salvarGeoCache(cacheKey, out);
         return out;
       }
     }
 
-    if (resPhoton) {
+    // 1c. Tenta alternar Rua <-> Avenida no Photon
+    if (!resPhoton) {
+      let ruaAlt = "";
+      if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
+      else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
+
+      if (ruaAlt) {
+        const semNumAlt = ruaAlt.replace(/,\s*\d+$/, "");
+        resPhoton = await consultarPhoton(`${ruaAlt}, ${cidade}`, numStr, semNumAlt, cidade);
+        if (resPhoton && resPhoton.temNumeroExato) {
+          const out = { ...resPhoton, precisao: "exata" };
+          salvarGeoCache(cacheKey, out);
+          return out;
+        }
+      }
+    }
+
+    // Se o Photon já localizou a rua exata na cidade (mesmo sem o número mapeado no OSM), aceita direto sem chamar Nominatim!
+    if (resPhoton && resPhoton.viaConfirmada) {
       const out = { ...resPhoton, precisao: numStr ? "via" : "exata" };
       salvarGeoCache(cacheKey, out);
       return out;
     }
 
-    // 2. Fallback Nominatim por rua sem número ou bairro
-    if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
-      await sleep(500);
-      const res = await consultarNominatim(`${semNumero}, ${cidade}`);
-      if (res) {
-        const out = { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
-        salvarGeoCache(cacheKey, out);
-        return out;
-      }
+    // 2. FALLBACK NOMINATIM (só executa quando o Photon realmente não encontrou a rua)
+    const queryNom = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+    let resNom = await consultarNominatim(queryNom);
+    if (!resNom && bairroNorm) {
+      resNom = await consultarNominatim(`${ruaNorm}, ${cidade}`);
+    }
+    if (!resNom && semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
+      resNom = await consultarNominatim(`${semNumero}, ${cidade}`);
+    }
+    if (resNom) {
+      const out = { ...resNom, precisao: resNom.temNumeroExato ? "exata" : "via" };
+      salvarGeoCache(cacheKey, out);
+      return out;
     }
 
+    // 3. Último recurso: centro do bairro
     if (bairroNorm) {
-      await sleep(500);
-      const res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
-      if (res) {
-        const out = { ...res, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
+      const resBairro = await consultarPhoton(`${bairroNorm}, ${cidade}`, "", bairroNorm, cidade)
+        || await consultarNominatim(`${bairroNorm}, ${cidade}`);
+      if (resBairro) {
+        const out = { ...resBairro, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
         salvarGeoCache(cacheKey, out);
         return out;
       }
@@ -1445,56 +1532,78 @@
     return { lat: null, lon: null, precisao: "nenhuma", ehComercioOSM: false, horarioOSM: "" };
   }
 
+  // Processa em lotes paralelos (chunks de 5 endereços simultâneos) para máxima velocidade sem travar o navegador
   async function adicionarListaExtraida(itens) {
     const cidadePadrao = document.getElementById("cidadeInput").value.trim() || "São José do Rio Preto, SP";
     const platEscolhida = document.getElementById("plataformaSelect").value;
-    let count = 0;
+    const validos = itens.filter(it => (it.logradouro_numero || "").trim());
+    if (validos.length === 0) return 0;
 
-    for (const item of itens) {
-      const ruaBruta = (item.logradouro_numero || "").trim();
-      if (!ruaBruta) continue;
-      const dec = decomporEndereco(ruaBruta);
-      const ruaLimpa = dec.enderecoLimpo;
-      const compExtra = [dec.complemento, (item.complemento || "").trim()].filter(Boolean).join(" • ");
-      const bairro = (item.bairro || "").trim();
-      const cid = (item.cidade_uf || cidadePadrao).trim();
-      const busca = bairro ? `${ruaLimpa}, ${bairro}, ${cid}` : `${ruaLimpa}, ${cid}`;
+    const TAMANHO_LOTE = 5;
+    let processados = 0;
 
-      mostrarStatus(`📍 Localizando (${count + 1}/${itens.length}): ${ruaLimpa}...`);
-      const gps = await buscarGPS(busca, ruaLimpa, bairro, cid);
+    for (let i = 0; i < validos.length; i += TAMANHO_LOTE) {
+      const lote = validos.slice(i, i + TAMANHO_LOTE);
+      const fimLote = Math.min(i + TAMANHO_LOTE, validos.length);
+      mostrarStatus(`⚡ Localizando em lote (${i + 1}–${fimLote} de ${validos.length})...`);
 
-      let platFinal = platEscolhida;
-      if (platEscolhida === "AUTO") {
-        platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
+      const resultadosLote = await Promise.all(lote.map(async (item) => {
+        const ruaBruta = (item.logradouro_numero || "").trim();
+        const dec = decomporEndereco(ruaBruta);
+        const ruaLimpa = dec.enderecoLimpo;
+        const compExtra = [dec.complemento, (item.complemento || "").trim()].filter(Boolean).join(" • ");
+        const bairro = (item.bairro || "").trim();
+        const cid = (item.cidade_uf || cidadePadrao).trim();
+        const busca = bairro ? `${ruaLimpa}, ${bairro}, ${cid}` : `${ruaLimpa}, ${cid}`;
+
+        const gps = await buscarGPS(busca, ruaLimpa, bairro, cid);
+
+        let platFinal = platEscolhida;
+        if (platEscolhida === "AUTO") {
+          platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
+        }
+
+        const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(ruaBruta + " " + compExtra) || Boolean(gps.ehComercioOSM);
+        const horarioFinal = (item.horario_funcionamento || "").trim()
+          || extrairHorarioTexto(ruaBruta + " " + compExtra)
+          || gps.horarioOSM
+          || (ehComercioFinal ? "Horário comercial (08h–18h)" : "");
+
+        return {
+          plataforma: platFinal,
+          endereco: ruaLimpa,
+          complemento: compExtra,
+          bairro: bairro,
+          cidade: cid,
+          lat: gps.lat,
+          lon: gps.lon,
+          precisaoGps: gps.precisao,
+          ehComercio: ehComercioFinal,
+          horarioFuncionamento: horarioFinal,
+          ordem: null,
+          entregue: false,
+          kmTrecho: null
+        };
+      }));
+
+      for (const novoPacote of resultadosLote) {
+        pacotes.push({
+          temp: pacotes.length + 1,
+          ...novoPacote
+        });
+        processados++;
       }
 
-      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(ruaBruta + " " + compExtra) || Boolean(gps.ehComercioOSM);
-      const horarioFinal = (item.horario_funcionamento || "").trim()
-        || extrairHorarioTexto(ruaBruta + " " + compExtra)
-        || gps.horarioOSM
-        || (ehComercioFinal ? "Horário comercial (08h–18h)" : "");
-
-      pacotes.push({
-        temp: pacotes.length + 1,
-        plataforma: platFinal,
-        endereco: ruaLimpa,
-        complemento: compExtra,
-        bairro: bairro,
-        cidade: cid,
-        lat: gps.lat,
-        lon: gps.lon,
-        precisaoGps: gps.precisao,
-        ehComercio: ehComercioFinal,
-        horarioFuncionamento: horarioFinal,
-        ordem: null,
-        entregue: false,
-        kmTrecho: null
-      });
-      count++;
       salvarPacotes();
       renderizarLista();
+
+      // Pausa curta entre lotes para manter o navegador responsivo e respeitar rate limits
+      if (fimLote < validos.length) {
+        await sleep(150);
+      }
     }
-    return count;
+
+    return processados;
   }
 
   async function processarImagens(fileList) {
