@@ -1187,6 +1187,35 @@
     throw new Error("Erro API Gemini: " + ultimoErro);
   }
 
+  function limparEnderecoBruto(raw) {
+    if (!raw) return { logradouroLimpo: "", complemento: "" };
+    let txt = String(raw)
+      .replace(/\\/g, " ")
+      .replace(/,\s*NULL\b/gi, "")
+      .replace(/\bNULL\b/gi, "")
+      .replace(/\s*-\s*(?:de|at[eé])\s+\d+(?:\/\d+)?(?:\s+(?:ao\s+fim|a\s+\d+(?:\/\d+)?))?/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    let complemento = "";
+    const mComp = txt.match(/^(.+?,\s*\d+[A-Za-z]?)\s*(?:[-,]\s*|\s+)((?:ap(?:to)?|bl(?:oco)?|casa|cada|fundos|sala|loja|lj|sl|qd|lt|cond|res|ed)\b.*)$/i);
+    if (mComp) {
+      txt = mComp[1].trim();
+      complemento = mComp[2].trim();
+    }
+
+    return { logradouroLimpo: txt, complemento };
+  }
+
+  function escaparXML(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
   function normalizarVia(texto) {
     return texto
       .replace(/^Av\.?\s+/i, "Avenida ")
@@ -1384,9 +1413,11 @@
     let count = 0;
 
     for (const item of itens) {
-      const rua = (item.logradouro_numero || "").trim();
+      const ruaBruta = (item.logradouro_numero || "").trim();
+      if (!ruaBruta) continue;
+      const { logradouroLimpo: rua, complemento } = limparEnderecoBruto(ruaBruta);
       if (!rua) continue;
-      const bairro = (item.bairro || "").trim();
+      const bairro = (item.bairro || "").replace(/\bNULL\b/gi, "").trim();
       const cid = (item.cidade_uf || cidadePadrao).trim();
       const busca = bairro ? `${rua}, ${bairro}, ${cid}` : `${rua}, ${cid}`;
 
@@ -1398,9 +1429,9 @@
         platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
       }
 
-      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(rua) || Boolean(gps.ehComercioOSM);
+      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(ruaBruta) || Boolean(gps.ehComercioOSM);
       const horarioFinal = (item.horario_funcionamento || "").trim()
-        || extrairHorarioTexto(rua)
+        || extrairHorarioTexto(ruaBruta)
         || gps.horarioOSM
         || (ehComercioFinal ? "Horário comercial (08h–18h)" : "");
 
@@ -1408,6 +1439,7 @@
         temp: pacotes.length + 1,
         plataforma: platFinal,
         endereco: rua,
+        complemento: complemento,
         bairro: bairro,
         cidade: cid,
         lat: gps.lat,
@@ -1415,6 +1447,8 @@
         precisaoGps: gps.precisao,
         ehComercio: ehComercioFinal,
         horarioFuncionamento: horarioFinal,
+        qtdPacotes: 1,
+        plataformasLista: [platFinal],
         ordem: null,
         entregue: false,
         kmTrecho: null
@@ -1744,9 +1778,65 @@
     return m > 0 ? `${h}h ${m}min` : `${h}h`;
   }
 
+  async function obterMatrizRealOSRM(pontos) {
+    if (pontos.length > 95) return null;
+    try {
+      const coordsStr = pontos.map(p => `${p.lon},${p.lat}`).join(";");
+      const url = `https://router.project-osrm.org/table/v1/driving/${coordsStr}?annotations=duration,distance`;
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(tid);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data.code === "Ok" && data.durations && data.distances) {
+        return { durations: data.durations, distances: data.distances };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function agruparParadasProximas(lista) {
+    const grupos = [];
+    for (const p of lista) {
+      const existente = grupos.find(g => {
+        if (g.lat && g.lon && p.lat && p.lon) {
+          return distanciaMetros(g.lat, g.lon, p.lat, p.lon) < 15;
+        }
+        return g.endereco.toLowerCase() === p.endereco.toLowerCase();
+      });
+
+      if (existente) {
+        existente.qtdPacotes = (existente.qtdPacotes || 1) + (p.qtdPacotes || 1);
+        const plats = p.plataformasLista || [p.plataforma];
+        if (!existente.plataformasLista) existente.plataformasLista = [existente.plataforma];
+        plats.forEach(pl => {
+          if (!existente.plataformasLista.includes(pl)) existente.plataformasLista.push(pl);
+        });
+        if (p.complemento && !(existente.complemento || "").includes(p.complemento)) {
+          existente.complemento = [existente.complemento, p.complemento].filter(Boolean).join(" / ");
+        }
+      } else {
+        grupos.push({
+          ...p,
+          qtdPacotes: p.qtdPacotes || 1,
+          plataformasLista: p.plataformasLista || [p.plataforma]
+        });
+      }
+    }
+    return grupos;
+  }
+
   async function calcularMelhorRota() {
-    const validos = pacotes.filter(p => p.lat !== null && p.lon !== null);
-    const semGps = pacotes.filter(p => p.lat === null || p.lon === null);
+    pacotes.forEach(p => {
+      const { logradouroLimpo, complemento } = limparEnderecoBruto(p.endereco);
+      p.endereco = logradouroLimpo;
+      if (complemento && !p.complemento) p.complemento = complemento;
+    });
+
+    const unificados = agruparParadasProximas(pacotes);
+    const validos = unificados.filter(p => p.lat !== null && p.lon !== null);
+    const semGps = unificados.filter(p => p.lat === null || p.lon === null);
 
     if (validos.length === 0) {
       alert("Nenhum pacote com coordenadas GPS válidas para roteirizar.");
@@ -1773,11 +1863,24 @@
     if (!partida || !partida.lat) partida = { lat: -20.8113, lon: -49.3758 };
     pontoPartidaUsado = partida;
 
-    mostrarStatus("🚀 Otimizando sequência das paradas...");
+    mostrarStatus("🛣️ Consultando sentido das ruas e retornos reais...");
+    const todosPontos = [partida, ...validos];
+    todosPontos.forEach((pt, idx) => pt._matIdx = idx);
 
+    const matriz = await obterMatrizRealOSRM(todosPontos);
+
+    const custoEntre = (a, b) => {
+      if (matriz && matriz.durations[a._matIdx] && matriz.durations[a._matIdx][b._matIdx] != null) {
+        return matriz.durations[a._matIdx][b._matIdx];
+      }
+      return distanciaMetros(a.lat, a.lon, b.lat, b.lon);
+    };
+
+    mostrarStatus("🚀 Otimizando sequência sem cruzamentos (2-opt real)...");
     const modoRota = document.getElementById("modoRotaSelect")?.value || "DISTANCIA";
 
     function otimizarSubGrupoTSP(pontosGrupo, pontoInicial) {
+      if (pontosGrupo.length <= 1) return [...pontosGrupo];
       let naoVis = [...pontosGrupo];
       let subRota = [];
       let cur = pontoInicial;
@@ -1786,7 +1889,7 @@
         let melhorIdx = 0;
         let menorDist = Infinity;
         for (let i = 0; i < naoVis.length; i++) {
-          const d = distanciaMetros(cur.lat, cur.lon, naoVis[i].lat, naoVis[i].lon);
+          const d = custoEntre(cur, naoVis[i]);
           if (d < menorDist) {
             menorDist = d;
             melhorIdx = i;
@@ -1798,8 +1901,10 @@
       }
 
       let melhorou = true;
-      while (melhorou && subRota.length > 3) {
+      let iter = 0;
+      while (melhorou && subRota.length > 3 && iter < 80) {
         melhorou = false;
+        iter++;
         for (let i = 0; i < subRota.length - 2; i++) {
           for (let k = i + 2; k < subRota.length; k++) {
             const pA = i === 0 ? pontoInicial : subRota[i - 1];
@@ -1807,10 +1912,10 @@
             const pC = subRota[k - 1];
             const pD = subRota[k];
 
-            const distAtual = distanciaMetros(pA.lat, pA.lon, pB.lat, pB.lon) + distanciaMetros(pC.lat, pC.lon, pD.lat, pD.lon);
-            const distNova  = distanciaMetros(pA.lat, pA.lon, pC.lat, pC.lon) + distanciaMetros(pB.lat, pB.lon, pD.lat, pD.lon);
+            const distAtual = custoEntre(pA, pB) + custoEntre(pC, pD);
+            const distNova  = custoEntre(pA, pC) + custoEntre(pB, pD);
 
-            if (distNova < distAtual - 10) {
+            if (distNova < distAtual - 2) {
               const trechoInvertido = subRota.slice(i, k).reverse();
               subRota.splice(i, k - i, ...trechoInvertido);
               melhorou = true;
@@ -1837,7 +1942,12 @@
     const metricas = await calcularDistanciaRuasReais(partida, rota);
     metricasRotaCache = metricas;
 
-    rota.forEach((p, idx) => p.ordem = idx + 1);
+    rota.forEach((p, idx) => {
+      p.ordem = idx + 1;
+      delete p._matIdx;
+    });
+    delete partida._matIdx;
+
     semGps.forEach((p, idx) => {
       p.ordem = rota.length + idx + 1;
       p.kmTrecho = null;
@@ -1905,7 +2015,10 @@
   }
 
   function renderizarLista() {
-    document.getElementById("totalCargaTexto").innerText = `📋 Carga Total: ${pacotes.length} pacote(s)`;
+    const totalPctsReais = pacotes.reduce((acc, p) => acc + (p.qtdPacotes || 1), 0);
+    document.getElementById("totalCargaTexto").innerText = totalPctsReais !== pacotes.length
+      ? `📋 Carga: ${totalPctsReais} pacote(s) em ${pacotes.length} parada(s)`
+      : `📋 Carga Total: ${pacotes.length} pacote(s)`;
     const resumoDiv = document.getElementById("resumoPlataformas");
 
     atualizarPainelMetricas();
@@ -1973,7 +2086,8 @@
     container.innerHTML = pacotes.map((p, idx) => {
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const num = p.ordem || p.temp;
-      const titulo = p.entregue ? `✅ Entregue (${info.sigla})` : `#${num} - ${info.sigla} ${info.icone}`;
+      const qtdBadge = (p.qtdPacotes && p.qtdPacotes > 1) ? ` (${p.qtdPacotes} pcts)` : "";
+      const titulo = p.entregue ? `✅ Entregue (${info.sigla})${qtdBadge}` : `#${num}${qtdBadge} - ${info.sigla} ${info.icone}`;
       const query = encodeURIComponent(`${p.endereco}, ${p.cidade}`);
 
       const queryCompleta = encodeURIComponent(
@@ -2021,8 +2135,8 @@
           </div>
           <div>${trechoBadge}${bizBadge}</div>
           ${bizWarn}
-          <div class="stop-address">${p.endereco}</div>
-          <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
+          <div class="stop-address">${p.endereco}${p.complemento ? ` <span style="color:#79c0ff; font-size:0.84rem;">(${p.complemento})</span>` : ""}</div>
+          <div class="stop-sub">${(p.plataformasLista && p.plataformasLista.length > 1) ? p.plataformasLista.join(" + ") : p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
           ${avisoGps}
           <div class="nav-grid">
             <a class="nav-btn" href="${urlWaze}" target="_blank">🚗 Abrir no Waze</a>
@@ -2214,15 +2328,19 @@ ${placemarks}
     const wpts = validos.map(p => {
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const nome = `#${num} - ${info.sigla} - ${p.endereco}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      return `  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></wpt>`;
+      const badgePcts = (p.qtdPacotes && p.qtdPacotes > 1) ? ` (${p.qtdPacotes} pcts)` : "";
+      const nome = escaparXML(`#${num}${badgePcts} - ${info.sigla} - ${p.endereco}`);
+      const desc = escaparXML([p.complemento, p.bairro].filter(Boolean).join(" • "));
+      return `  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name>${desc ? `<desc>${desc}</desc>` : ""}</wpt>`;
     }).join("\n");
 
     const rtepts = validos.map(p => {
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const nome = `#${num} - ${info.sigla} - ${p.endereco}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      return `    <rtept lat="${p.lat}" lon="${p.lon}"><name>${nome}</name></rtept>`;
+      const badgePcts = (p.qtdPacotes && p.qtdPacotes > 1) ? ` (${p.qtdPacotes} pcts)` : "";
+      const nome = escaparXML(`#${num}${badgePcts} - ${info.sigla} - ${p.endereco}`);
+      const desc = escaparXML([p.complemento, p.bairro].filter(Boolean).join(" • "));
+      return `    <rtept lat="${p.lat}" lon="${p.lon}"><name>${nome}</name>${desc ? `<desc>${desc}</desc>` : ""}</rtept>`;
     }).join("\n");
 
     const pontosRota = (pontoPartidaUsado && pontoPartidaUsado.lat) ? [pontoPartidaUsado, ...validos] : validos;
