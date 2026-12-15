@@ -578,8 +578,18 @@
     <input type="file" id="inputArquivo" accept=".xml,.pdf,.xlsx,.xls,.csv,text/xml,application/xml,application/pdf" multiple onchange="processarArquivos(this.files)">
 
     <div id="excelMapper" style="display:none; margin-top:10px;">
-      <label>Qual coluna tem o ENDEREÇO (Rua e Número)?</label>
+      <label>Qual coluna tem o ENDEREÇO / LOGRADOURO?</label>
       <select id="colEndSelect"></select>
+      <div class="fin-grid-2" style="margin-bottom:0;">
+        <div>
+          <label>Coluna NÚMERO (se separado):</label>
+          <select id="colNumSelect"></select>
+        </div>
+        <div>
+          <label>Coluna COMPLEMENTO (Opcional):</label>
+          <select id="colCompSelect"></select>
+        </div>
+      </div>
       <label>Qual coluna tem o BAIRRO? (Opcional)</label>
       <select id="colBairroSelect"></select>
       <button class="btn btn-accent" onclick="confirmarExcel()">📥 Importar Planilha Agora</button>
@@ -1188,7 +1198,7 @@
   }
 
   function normalizarVia(texto) {
-    return texto
+    return String(texto || "")
       .replace(/^Av\.?\s+/i, "Avenida ")
       .replace(/^R\.?\s+/i, "Rua ")
       .replace(/^Al\.?\s+/i, "Alameda ")
@@ -1201,6 +1211,47 @@
       .replace(/^Pq\.?\s+/i, "Parque ")
       .replace(/^Vl\.?\s+/i, "Vila ")
       .trim();
+  }
+
+  // Separa "RUA JOSE TEBAR - DE 500/501 AO FIM, 960, CASA" em:
+  // logradouro: "Rua Jose Tebar", numero: "960", complemento: "CASA", enderecoLimpo: "Rua Jose Tebar, 960"
+  function decomporEndereco(enderecoBruto) {
+    let raw = String(enderecoBruto || "").replace(/\s+/g, " ").trim();
+    // Remove faixas DNE/Correios como "- DE 500/501 AO FIM", "- ate 3900/3901", "- lado par"
+    raw = raw.replace(/\s*-\s*(?:de\s+\d+(?:\/\d+)?\s+ao\s+fim|at[eé]\s+\d+(?:\/\d+)?|lado\s+(?:par|[ií]mpar))\b/gi, "").trim();
+
+    let complemento = "";
+    let semComplemento = raw;
+
+    // Caso 1: "Rua X, 123, CASA / AP 10 / NULL"
+    const mVirgula = raw.match(/^([^,]+?),\s*(\d+|s\/?n)\b(?:\s*[,\-/\\]\s*(.+))?$/i);
+    if (mVirgula) {
+      semComplemento = mVirgula[2].toUpperCase().replace("/", "") === "SN"
+        ? mVirgula[1].trim()
+        : `${mVirgula[1].trim()}, ${mVirgula[2].trim()}`;
+      complemento = (mVirgula[3] || "").trim();
+    } else {
+      // Caso 2: "Rua X 123 CASA"
+      const mEspaco = raw.match(/^(.+?)\s+(\d+)(?:\s*[,\-/\\]\s*(.+))?$/);
+      if (mEspaco) {
+        semComplemento = `${mEspaco[1].trim()}, ${mEspaco[2].trim()}`;
+        complemento = (mEspaco[3] || "").trim();
+      }
+    }
+
+    // Limpa valores vazios / lixo tipo "NULL" ou "S/N" isolado no complemento
+    if (/^(null|none|undefined|n\/a|s\/n|-|\.)$/i.test(complemento)) {
+      complemento = "";
+    }
+
+    const viaLimpa = normalizarVia(semComplemento);
+    const mNum = viaLimpa.match(/^(.+?),\s*(\d+)$/);
+    return {
+      enderecoLimpo: viaLimpa,
+      logradouro: mNum ? mNum[1].trim() : viaLimpa,
+      numero: mNum ? mNum[2].trim() : "",
+      complemento
+    };
   }
 
   function formatarOpeningHoursOSM(oh) {
@@ -1287,45 +1338,55 @@
     return null;
   }
 
-  const geoCacheLocal = JSON.parse(localStorage.getItem("rot_geocache") || "{}");
+  const geoCacheLocal = JSON.parse(localStorage.getItem("rot_geocache_v2") || "{}");
   function salvarGeoCache(chave, valor) {
     if (!valor || !valor.lat) return;
     geoCacheLocal[chave] = valor;
-    try { localStorage.setItem("rot_geocache", JSON.stringify(geoCacheLocal)); } catch (e) {}
+    try { localStorage.setItem("rot_geocache_v2", JSON.stringify(geoCacheLocal)); } catch (e) {}
   }
 
   async function buscarGPS(enderecoCompleto, rua = "", bairro = "", cidade = "") {
-    const cacheKey = `${rua}|${bairro}|${cidade}`.toLowerCase().trim();
+    const dec = decomporEndereco(rua || enderecoCompleto);
+    const ruaNorm = dec.enderecoLimpo;
+    const semNumero = dec.logradouro;
+    const numStr = dec.numero;
+    const bairroNorm = normalizarVia(bairro).replace(/\s*\(?zona\s+rural\)?/gi, "").trim();
+
+    const cacheKey = `${ruaNorm}|${bairroNorm}|${cidade}`.toLowerCase().trim();
     if (geoCacheLocal[cacheKey]) {
       return { ...geoCacheLocal[cacheKey], fromCache: true };
     }
 
     if (!rua) {
-      const qSimples = normalizarVia(enderecoCompleto);
-      let resSimples = await consultarPhoton(qSimples);
-      if (!resSimples) resSimples = await consultarNominatim(qSimples);
+      let resSimples = await consultarPhoton(ruaNorm, numStr);
+      if (!resSimples) resSimples = await consultarNominatim(ruaNorm);
       const out = resSimples ? { ...resSimples, precisao: "exata" } : { lat: null, lon: null, precisao: "nenhuma" };
       salvarGeoCache(cacheKey, out);
       return out;
     }
 
-    const ruaNorm = normalizarVia(rua);
-    const bairroNorm = normalizarVia(bairro);
-    const matchNum = ruaNorm.match(/[,\s]+(\d+)\s*$/);
-    const numStr = matchNum ? matchNum[1] : "";
-    const semNumero = ruaNorm.replace(/,\s*\d+.*$/, "").replace(/\s+\d+.*$/, "").trim();
-
     let ruaAlt = "";
     if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
     else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
 
-    // 1. Photon (Komoot) - ultra rápido (~150ms, sem pausa obrigatória)
+    // 1. Photon com endereço limpo (sem complemento e sem faixa DNE)
     const qPhoton1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
     let resPhoton = await consultarPhoton(qPhoton1, numStr);
     if (resPhoton && resPhoton.temNumeroExato) {
       const out = { ...resPhoton, precisao: "exata" };
       salvarGeoCache(cacheKey, out);
       return out;
+    }
+
+    // 1b. Photon sem o bairro (evita falha quando o nome do loteamento no CSV difere do OSM)
+    if (bairroNorm) {
+      const resPhotonSemBairro = await consultarPhoton(`${ruaNorm}, ${cidade}`, numStr);
+      if (resPhotonSemBairro && resPhotonSemBairro.temNumeroExato) {
+        const out = { ...resPhotonSemBairro, precisao: "exata" };
+        salvarGeoCache(cacheKey, out);
+        return out;
+      }
+      if (!resPhoton && resPhotonSemBairro) resPhoton = resPhotonSemBairro;
     }
 
     if (ruaAlt && (!resPhoton || !resPhoton.temNumeroExato)) {
@@ -1339,25 +1400,31 @@
       if (!resPhoton && resPhotonAlt) resPhoton = resPhotonAlt;
     }
 
-    // Se o Photon já achou a via exata, retorna imediatamente sem travar no Nominatim!
+    // Se tem número específico e o Photon só achou a rua genérica, tenta Nominatim estruturado/direto para pegar o número exato
+    if (numStr && (!resPhoton || !resPhoton.temNumeroExato)) {
+      const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+      let resNom = await consultarNominatim(c1);
+      if (!resNom && bairroNorm) {
+        await sleep(350);
+        resNom = await consultarNominatim(`${ruaNorm}, ${cidade}`);
+      }
+      if (resNom && (resNom.temNumeroExato || !resPhoton)) {
+        const out = { ...resNom, precisao: resNom.temNumeroExato ? "exata" : "via" };
+        salvarGeoCache(cacheKey, out);
+        return out;
+      }
+    }
+
     if (resPhoton) {
       const out = { ...resPhoton, precisao: numStr ? "via" : "exata" };
       salvarGeoCache(cacheKey, out);
       return out;
     }
 
-    // 2. Só consulta Nominatim se o Photon não encontrou a via (máximo 1 consulta principal + 1 fallback)
-    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
-    let res = await consultarNominatim(c1);
-    if (res) {
-      const out = { ...res, precisao: res.temNumeroExato || !numStr ? "exata" : "via" };
-      salvarGeoCache(cacheKey, out);
-      return out;
-    }
-
+    // 2. Fallback Nominatim por rua sem número ou bairro
     if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
-      await sleep(600);
-      res = await consultarNominatim(`${semNumero}, ${cidade}`);
+      await sleep(500);
+      const res = await consultarNominatim(`${semNumero}, ${cidade}`);
       if (res) {
         const out = { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
         salvarGeoCache(cacheKey, out);
@@ -1366,8 +1433,8 @@
     }
 
     if (bairroNorm) {
-      await sleep(600);
-      res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
+      await sleep(500);
+      const res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
       if (res) {
         const out = { ...res, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
         salvarGeoCache(cacheKey, out);
@@ -1384,30 +1451,34 @@
     let count = 0;
 
     for (const item of itens) {
-      const rua = (item.logradouro_numero || "").trim();
-      if (!rua) continue;
+      const ruaBruta = (item.logradouro_numero || "").trim();
+      if (!ruaBruta) continue;
+      const dec = decomporEndereco(ruaBruta);
+      const ruaLimpa = dec.enderecoLimpo;
+      const compExtra = [dec.complemento, (item.complemento || "").trim()].filter(Boolean).join(" • ");
       const bairro = (item.bairro || "").trim();
       const cid = (item.cidade_uf || cidadePadrao).trim();
-      const busca = bairro ? `${rua}, ${bairro}, ${cid}` : `${rua}, ${cid}`;
+      const busca = bairro ? `${ruaLimpa}, ${bairro}, ${cid}` : `${ruaLimpa}, ${cid}`;
 
-      mostrarStatus(`📍 Localizando (${count + 1}/${itens.length}): ${rua}...`);
-      const gps = await buscarGPS(busca, rua, bairro, cid);
+      mostrarStatus(`📍 Localizando (${count + 1}/${itens.length}): ${ruaLimpa}...`);
+      const gps = await buscarGPS(busca, ruaLimpa, bairro, cid);
 
       let platFinal = platEscolhida;
       if (platEscolhida === "AUTO") {
         platFinal = PLATAFORMAS[item.plataforma_detectada] ? item.plataforma_detectada : "Outra";
       }
 
-      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(rua) || Boolean(gps.ehComercioOSM);
+      const ehComercioFinal = Boolean(item.eh_comercio) || detectarComercioPorTexto(ruaBruta + " " + compExtra) || Boolean(gps.ehComercioOSM);
       const horarioFinal = (item.horario_funcionamento || "").trim()
-        || extrairHorarioTexto(rua)
+        || extrairHorarioTexto(ruaBruta + " " + compExtra)
         || gps.horarioOSM
         || (ehComercioFinal ? "Horário comercial (08h–18h)" : "");
 
       pacotes.push({
         temp: pacotes.length + 1,
         plataforma: platFinal,
-        endereco: rua,
+        endereco: ruaLimpa,
+        complemento: compExtra,
         bairro: bairro,
         cidade: cid,
         lat: gps.lat,
@@ -1603,9 +1674,24 @@
 
         const colunas = Object.keys(excelRowsCache[0]);
         const selEnd = document.getElementById("colEndSelect");
+        const selNum = document.getElementById("colNumSelect");
+        const selComp = document.getElementById("colCompSelect");
         const selBai = document.getElementById("colBairroSelect");
+
         selEnd.innerHTML = colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+        selNum.innerHTML = `<option value="">Já está no endereço</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+        selComp.innerHTML = `<option value="">Nenhum / Já incluso</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
         selBai.innerHTML = `<option value="">Nenhum</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+
+        // Auto-seleciona colunas comuns de planilhas de entrega
+        colunas.forEach(c => {
+          const cl = c.toLowerCase();
+          if (/endere[cç]o|logradouro|rua|destino/.test(cl)) selEnd.value = c;
+          if (/^n[uú]m|numero|nro|number/.test(cl)) selNum.value = c;
+          if (/compl|obs|refer[eê]ncia/.test(cl)) selComp.value = c;
+          if (/bairro|distrito/.test(cl)) selBai.value = c;
+        });
+
         document.getElementById("excelMapper").style.display = "block";
         return;
       }
@@ -1619,12 +1705,24 @@
 
   async function confirmarExcel() {
     const colEnd = document.getElementById("colEndSelect").value;
+    const colNum = document.getElementById("colNumSelect")?.value || "";
+    const colComp = document.getElementById("colCompSelect")?.value || "";
     const colBai = document.getElementById("colBairroSelect").value;
-    const itens = excelRowsCache.map(row => ({
-      logradouro_numero: String(row[colEnd] || ""),
-      bairro: colBai ? String(row[colBai] || "") : "",
-      plataforma_detectada: "Outra"
-    }));
+
+    const itens = excelRowsCache.map(row => {
+      const baseEnd = String(row[colEnd] || "").trim();
+      const numVal = colNum ? String(row[colNum] || "").trim() : "";
+      const compVal = colComp ? String(row[colComp] || "").trim() : "";
+      const endJunto = (baseEnd && numVal && !/^(null|s\/?n)$/i.test(numVal))
+        ? `${baseEnd}, ${numVal}`
+        : baseEnd;
+      return {
+        logradouro_numero: endJunto,
+        complemento: /^(null|none)$/i.test(compVal) ? "" : compVal,
+        bairro: colBai ? String(row[colBai] || "").trim() : "",
+        plataforma_detectada: "Outra"
+      };
+    });
     document.getElementById("excelMapper").style.display = "none";
     const qtd = await adicionarListaExtraida(itens);
     mostrarStatus(`✅ ${qtd} paradas importadas da planilha!`);
@@ -1797,23 +1895,48 @@
         cur = prox;
       }
 
+      const distRotaTotal = (arr) => {
+        if (arr.length === 0) return 0;
+        let soma = distanciaMetros(pontoInicial.lat, pontoInicial.lon, arr[0].lat, arr[0].lon);
+        for (let idx = 1; idx < arr.length; idx++) {
+          soma += distanciaMetros(arr[idx - 1].lat, arr[idx - 1].lon, arr[idx].lat, arr[idx].lon);
+        }
+        return soma;
+      };
+
       let melhorou = true;
       while (melhorou && subRota.length > 3) {
         melhorou = false;
-        for (let i = 0; i < subRota.length - 2; i++) {
-          for (let k = i + 2; k < subRota.length; k++) {
-            const pA = i === 0 ? pontoInicial : subRota[i - 1];
-            const pB = subRota[i];
-            const pC = subRota[k - 1];
-            const pD = subRota[k];
-
-            const distAtual = distanciaMetros(pA.lat, pA.lon, pB.lat, pB.lon) + distanciaMetros(pC.lat, pC.lon, pD.lat, pD.lon);
-            const distNova  = distanciaMetros(pA.lat, pA.lon, pC.lat, pC.lon) + distanciaMetros(pB.lat, pB.lon, pD.lat, pD.lon);
-
-            if (distNova < distAtual - 10) {
-              const trechoInvertido = subRota.slice(i, k).reverse();
-              subRota.splice(i, k - i, ...trechoInvertido);
+        // 2-opt (inversão de trechos cruzados)
+        for (let i = 0; i < subRota.length - 1; i++) {
+          for (let k = i + 2; k <= subRota.length; k++) {
+            const trecho = subRota.slice(i, k).reverse();
+            const candidata = [...subRota.slice(0, i), ...trecho, ...subRota.slice(k)];
+            if (distRotaTotal(candidata) < distRotaTotal(subRota) - 8) {
+              subRota = candidata;
               melhorou = true;
+            }
+          }
+        }
+        // Or-opt (realocação de 1 ou 2 paradas isoladas para evitar idas e voltas)
+        for (const tamBloco of [1, 2]) {
+          for (let i = 0; i <= subRota.length - tamBloco; i++) {
+            const bloco = subRota.slice(i, i + tamBloco);
+            const restante = [...subRota.slice(0, i), ...subRota.slice(i + tamBloco)];
+            let distAtual = distRotaTotal(subRota);
+            let melhorCand = null;
+            for (let j = 0; j <= restante.length; j++) {
+              const cand = [...restante.slice(0, j), ...bloco, ...restante.slice(j)];
+              const d = distRotaTotal(cand);
+              if (d < distAtual - 8) {
+                distAtual = d;
+                melhorCand = cand;
+              }
+            }
+            if (melhorCand) {
+              subRota = melhorCand;
+              melhorou = true;
+              break;
             }
           }
         }
@@ -2008,6 +2131,15 @@
         avisoGps = `<div style="color:#e3b341; font-size:0.75rem; font-weight:600; margin-bottom:8px;">📍 Posicionado pelo bairro (incluído na rota; navegação abre o nº exato)</div>`;
       }
 
+      const decCard = decomporEndereco(p.endereco);
+      const compMostrar = [p.complemento, decCard.complemento].filter(Boolean).join(" • ");
+      const mesmoLocalAnterior = idx > 0 && (
+        decCard.enderecoLimpo.toLowerCase() === decomporEndereco(pacotes[idx - 1].endereco).enderecoLimpo.toLowerCase()
+      );
+      const dupBadge = mesmoLocalAnterior
+        ? `<div class="biz-tag" style="background:rgba(46,160,67,0.2); color:#56d364; border-color:rgba(46,160,67,0.45);">📦 Mesmo endereço da parada anterior</div>`
+        : "";
+
       return `
         <div class="stop-item ${p.entregue ? "done" : ""}">
           <div class="stop-top">
@@ -2019,9 +2151,9 @@
               <button onclick="removerPacote(${idx})" style="background:none; border:none; color:#8b949e; cursor:pointer; font-size:1rem;">✕</button>
             </div>
           </div>
-          <div>${trechoBadge}${bizBadge}</div>
+          <div>${trechoBadge}${bizBadge}${dupBadge}</div>
           ${bizWarn}
-          <div class="stop-address">${p.endereco}</div>
+          <div class="stop-address">${decCard.enderecoLimpo}${compMostrar ? ` <span style="color:#79c0ff; font-weight:500; font-size:0.86rem;">(${compMostrar})</span>` : ""}</div>
           <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
           ${avisoGps}
           <div class="nav-grid">
@@ -2157,9 +2289,11 @@
     const placemarks = validos.map(p => {
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const nome = `#${num} - ${info.sigla} (${p.endereco})`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      const endCompleto = (p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      const desc = `${p.plataforma} - Bairro: ${p.bairro || ""}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const dec = decomporEndereco(p.endereco);
+      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
+      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
+      const endCompleto = escaparXML(p.bairro ? `${dec.enderecoLimpo}, ${p.bairro}, ${p.cidade}` : `${dec.enderecoLimpo}, ${p.cidade}`);
+      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
       return `    <Placemark>
       <name>${nome}</name>
       <address>${endCompleto}</address>
@@ -2225,12 +2359,14 @@ ${placemarks}
       '<gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1">'
     ];
 
-    // 1. Waypoints (com descrição do bairro)
+    // 1. Waypoints (nome limpo com Rua + Número, e complemento/bairro na descrição)
     validos.forEach(p => {
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const nome = escaparXML(`#${num} - ${info.sigla} - ${p.endereco}`);
-      const desc = escaparXML(p.bairro ? `${p.plataforma} • ${p.bairro}` : p.plataforma);
+      const dec = decomporEndereco(p.endereco);
+      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
+      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
+      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
       partes.push(`  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name><desc>${desc}</desc></wpt>`);
     });
 
@@ -2240,8 +2376,10 @@ ${placemarks}
     validos.forEach(p => {
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const nome = escaparXML(`#${num} - ${info.sigla} - ${p.endereco}`);
-      const desc = escaparXML(p.bairro ? `${p.plataforma} • ${p.bairro}` : p.plataforma);
+      const dec = decomporEndereco(p.endereco);
+      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
+      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
+      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
       partes.push(`    <rtept lat="${p.lat}" lon="${p.lon}"><name>${nome}</name><desc>${desc}</desc></rtept>`);
     });
     partes.push('  </rte>');
