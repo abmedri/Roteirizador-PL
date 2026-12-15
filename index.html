@@ -1857,7 +1857,7 @@
     return 2 * R * Math.asin(Math.sqrt(a));
   }
 
-  let pontoPartidaUsado = null;
+  let pontoPartidaUsado = JSON.parse(localStorage.getItem("rot_ponto_partida") || "null");
 
   function obterGPSAtualPromise() {
     return new Promise((resolve) => {
@@ -1979,6 +1979,7 @@
 
     if (!partida || !partida.lat) partida = { lat: -20.8113, lon: -49.3758 };
     pontoPartidaUsado = partida;
+    localStorage.setItem("rot_ponto_partida", JSON.stringify(pontoPartidaUsado));
 
     mostrarStatus("🚀 Otimizando sequência das paradas...");
 
@@ -2436,24 +2437,99 @@ ${placemarks}
       .replace(/'/g, "&apos;");
   }
 
-  async function obterGeometriaRuasOSRM(pontos) {
-    const maxChunk = 25;
-    let coordenadasTrajeto = [];
-    for (let start = 0; start < pontos.length - 1; start += (maxChunk - 1)) {
-      const slice = pontos.slice(start, start + maxChunk);
-      const coordsStr = slice.map(p => `${p.lon},${p.lat}`).join(";");
-      const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=simplified&geometries=geojson`;
-      const controller = new AbortController();
-      const tid = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(tid);
-      if (!res.ok) throw new Error("OSRM indisponível");
-      const data = await res.json();
-      if (data.code !== "Ok" || !data.routes || !data.routes[0]) throw new Error("Sem rota");
-      const coords = data.routes[0].geometry.coordinates || [];
-      if (start > 0 && coords.length > 0) coords.shift();
-      coordenadasTrajeto.push(...coords);
+  function formatarNumeroParada(num, total) {
+    const casas = String(total).length >= 2 ? String(total).length : 2;
+    return String(num).padStart(casas, "0");
+  }
+
+  function agruparParadasProximasParaGPX(listaPacotes) {
+    const grupos = [];
+    for (const p of listaPacotes) {
+      const lat = Number(p.lat);
+      const lon = Number(p.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+
+      const num = p.ordem || p.temp;
+      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
+      const dec = decomporEndereco(p.endereco);
+      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
+
+      const ultimo = grupos[grupos.length - 1];
+      const mesmaCoord = ultimo &&
+        Math.abs(ultimo.lat - lat) < 0.00003 &&
+        Math.abs(ultimo.lon - lon) < 0.00003;
+
+      if (mesmaCoord) {
+        ultimo.itens.push({ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro });
+      } else {
+        grupos.push({
+          lat,
+          lon,
+          enderecoBase: dec.enderecoLimpo,
+          bairro: p.bairro || "",
+          itens: [{ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro }]
+        });
+      }
     }
+    return grupos;
+  }
+
+  async function obterGeometriaRuasOSRM(pontos) {
+    const pontosUnicos = [];
+    for (const pt of pontos) {
+      const lat = Number(pt.lat);
+      const lon = Number(pt.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const ant = pontosUnicos[pontosUnicos.length - 1];
+      if (!ant || Math.abs(ant.lat - lat) >= 0.00003 || Math.abs(ant.lon - lon) >= 0.00003) {
+        pontosUnicos.push({ lat, lon });
+      }
+    }
+
+    if (pontosUnicos.length < 2) return pontosUnicos.map(p => [p.lon, p.lat]);
+
+    const maxChunk = 20;
+    const coordenadasTrajeto = [];
+
+    for (let start = 0; start < pontosUnicos.length - 1; start += (maxChunk - 1)) {
+      const slice = pontosUnicos.slice(start, start + maxChunk);
+      const coordsStr = slice.map(p => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(";");
+      const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`;
+
+      let coordsBloco = null;
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        try {
+          const controller = new AbortController();
+          const tid = setTimeout(() => controller.abort(), 7000);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(tid);
+
+          if (res.ok) {
+            const data = await res.json();
+            if (data.code === "Ok" && data.routes && data.routes[0]?.geometry?.coordinates?.length > 0) {
+              coordsBloco = data.routes[0].geometry.coordinates;
+              break;
+            }
+          }
+        } catch (e) {
+          if (tentativa === 1) await sleep(500);
+        }
+      }
+
+      if (!coordsBloco) {
+        coordsBloco = slice.map(p => [p.lon, p.lat]);
+      }
+
+      if (coordenadasTrajeto.length > 0 && coordsBloco.length > 0) {
+        const ult = coordenadasTrajeto[coordenadasTrajeto.length - 1];
+        const pri = coordsBloco[0];
+        if (Math.abs(ult[0] - pri[0]) < 0.00001 && Math.abs(ult[1] - pri[1]) < 0.00001) {
+          coordsBloco.shift();
+        }
+      }
+      coordenadasTrajeto.push(...coordsBloco);
+    }
+
     return coordenadasTrajeto;
   }
 
@@ -2463,58 +2539,69 @@ ${placemarks}
 
     mostrarStatus("🗺️ Gerando arquivo .GPX completo e otimizado...");
 
+    const totalParadas = validos.length;
+    const grupos = agruparParadasProximasParaGPX(validos);
+    const dataISO = new Date().toISOString();
+
     const partes = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1">'
+      '<gpx version="1.1" creator="Roteirizador Pro" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">',
+      '  <metadata>',
+      `    <name>${escaparXML(`Rota Entregas (${totalParadas} pacotes)`)}</name>`,
+      `    <time>${dataISO}</time>`,
+      '  </metadata>'
     ];
 
-    // 1. Waypoints (nome limpo com Rua + Número, e complemento/bairro na descrição)
-    validos.forEach(p => {
-      const num = p.ordem || p.temp;
-      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const dec = decomporEndereco(p.endereco);
-      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
-      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
-      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
-      partes.push(`  <wpt lat="${p.lat}" lon="${p.lon}"><name>${nome}</name><desc>${desc}</desc></wpt>`);
+    // 1. Waypoints (Pinos das entregas com numeração padronizada #01, #02...)
+    grupos.forEach(g => {
+      const numsFmt = g.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
+      const siglas = [...new Set(g.itens.map(it => it.sigla))].join("/");
+      const qtdTag = g.itens.length > 1 ? ` (${g.itens.length} pcts)` : "";
+      const nome = escaparXML(`${numsFmt} - ${siglas}${qtdTag} - ${g.enderecoBase}`);
+
+      const detalhesItens = g.itens.map(it => {
+        const tag = `#${formatarNumeroParada(it.num, totalParadas)} (${it.plataforma})`;
+        return it.comp ? `${tag}: ${it.comp}` : tag;
+      }).join(" | ");
+      const desc = escaparXML([detalhesItens, g.bairro].filter(Boolean).join(" • "));
+
+      partes.push(`  <wpt lat="${g.lat.toFixed(6)}" lon="${g.lon.toFixed(6)}">`);
+      partes.push(`    <name>${nome}</name>`);
+      partes.push(`    <cmt>${desc}</cmt>`);
+      partes.push(`    <desc>${desc}</desc>`);
+      partes.push(`    <sym>Flag, Blue</sym>`);
+      partes.push(`    <type>Entrega</type>`);
+      partes.push(`  </wpt>`);
     });
 
-    // 2. Rota sequencial (<rte>)
+    // 2. Rota sequencial (<rte>) incluindo ponto de partida
+    const pontosRota = (pontoPartidaUsado && Number.isFinite(Number(pontoPartidaUsado.lat)))
+      ? [{ lat: Number(pontoPartidaUsado.lat), lon: Number(pontoPartidaUsado.lon), isStart: true }, ...grupos]
+      : grupos;
+
     partes.push('  <rte>');
-    partes.push('    <name>Paradas em Ordem</name>');
-    validos.forEach(p => {
-      const num = p.ordem || p.temp;
-      const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
-      const dec = decomporEndereco(p.endereco);
-      const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
-      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
-      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
-      partes.push(`    <rtept lat="${p.lat}" lon="${p.lon}"><name>${nome}</name><desc>${desc}</desc></rtept>`);
+    partes.push(`    <name>${escaparXML(`Rota Sequencial (${grupos.length} pontos)`)}</name>`);
+    pontosRota.forEach(pt => {
+      if (pt.isStart) {
+        partes.push(`    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}"><name>00 - Ponto de Partida</name><sym>Flag, Green</sym></rtept>`);
+      } else {
+        const numsFmt = pt.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
+        const siglas = [...new Set(pt.itens.map(it => it.sigla))].join("/");
+        const nome = escaparXML(`${numsFmt} - ${siglas} - ${pt.enderecoBase}`);
+        partes.push(`    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}"><name>${nome}</name></rtept>`);
+      }
     });
     partes.push('  </rte>');
 
-    // 3. Traçado pelas ruas compacto (overview=simplified + 5 casas decimais, sem cortar)
-    const pontosRota = (pontoPartidaUsado && pontoPartidaUsado.lat) ? [pontoPartidaUsado, ...validos] : validos;
+    // 3. Traçado completo pelas ruas (<trk>) com fallback granular por trecho
     partes.push('  <trk>');
-    partes.push('    <name>Rota Completa pelas Ruas</name>');
+    partes.push('    <name>Trajeto Pelas Ruas</name>');
     partes.push('    <trkseg>');
 
-    try {
-      const coordsRuas = await obterGeometriaRuasOSRM(pontosRota);
-      if (coordsRuas.length > 0) {
-        coordsRuas.forEach(c => {
-          partes.push(`      <trkpt lat="${Number(c[1]).toFixed(5)}" lon="${Number(c[0]).toFixed(5)}"/>`);
-        });
-      } else {
-        pontosRota.forEach(p => {
-          partes.push(`      <trkpt lat="${Number(p.lat).toFixed(5)}" lon="${Number(p.lon).toFixed(5)}"/>`);
-        });
-      }
-    } catch (e) {
-      pontosRota.forEach(p => {
-        partes.push(`      <trkpt lat="${Number(p.lat).toFixed(5)}" lon="${Number(p.lon).toFixed(5)}"/>`);
-      });
-    }
+    const coordsRuas = await obterGeometriaRuasOSRM(pontosRota);
+    coordsRuas.forEach(c => {
+      partes.push(`      <trkpt lat="${Number(c[1]).toFixed(6)}" lon="${Number(c[0]).toFixed(6)}"/>`);
+    });
 
     partes.push('    </trkseg>');
     partes.push('  </trk>');
