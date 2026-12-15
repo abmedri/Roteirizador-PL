@@ -1229,14 +1229,17 @@
     return "";
   }
 
-  async function consultarNominatim(query) {
+  async function consultarNominatim(query, paramsExtras = "") {
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&countrycodes=br&q=${encodeURIComponent(query)}`;
-      const res = await fetch(url, { headers: { "Accept-Language": "pt-BR" } });
+      const base = paramsExtras
+        ? `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&${paramsExtras}`
+        : `https://nominatim.openstreetmap.org/search?format=json&limit=1&extratags=1&namedetails=1&addressdetails=1&countrycodes=br&q=${encodeURIComponent(query)}`;
+      const res = await fetch(base, { headers: { "Accept-Language": "pt-BR" } });
       const data = await res.json();
       if (data && data.length > 0) {
         const item = data[0];
         const ext = item.extratags || {};
+        const addr = item.address || {};
         const isCommercialOSM = Boolean(
           ext.shop || ext.office || ext.industrial || ext.craft ||
           ["shop", "office", "industrial", "craft"].includes(item.class)
@@ -1246,10 +1249,39 @@
         return {
           lat: parseFloat(item.lat),
           lon: parseFloat(item.lon),
+          temNumeroExato: Boolean(addr.house_number),
           ehComercioOSM: isCommercialOSM,
           horarioOSM: horarioOSM,
           nomeLocalOSM: nomeLocalOSM
         };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function consultarPhoton(query, numeroEsperado = "") {
+    try {
+      const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=3&lang=pt`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data && data.features && data.features.length > 0) {
+        let escolhido = data.features[0];
+        if (numeroEsperado) {
+          const comNum = data.features.find(f => f.properties && String(f.properties.housenumber || "") === String(numeroEsperado));
+          if (comNum) escolhido = comNum;
+        }
+        const props = escolhido.properties || {};
+        const coords = escolhido.geometry?.coordinates || [];
+        if (coords.length >= 2 && (props.street || props.name)) {
+          return {
+            lat: parseFloat(coords[1]),
+            lon: parseFloat(coords[0]),
+            temNumeroExato: Boolean(props.housenumber),
+            ehComercioOSM: Boolean(props.osm_key && ["shop", "office", "industrial", "craft"].includes(props.osm_key)),
+            horarioOSM: "",
+            nomeLocalOSM: props.name || ""
+          };
+        }
       }
     } catch (e) {}
     return null;
@@ -1263,36 +1295,61 @@
 
     const ruaNorm = normalizarVia(rua);
     const bairroNorm = normalizarVia(bairro);
+    const matchNum = ruaNorm.match(/[,\s]+(\d+)\s*$/);
+    const numStr = matchNum ? matchNum[1] : "";
     const semNumero = ruaNorm.replace(/,\s*\d+.*$/, "").replace(/\s+\d+.*$/, "").trim();
+    const cidadeApenas = cidade.split(",")[0].trim();
 
-    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
-    let res = await consultarNominatim(c1);
-    if (res) return { ...res, precisao: "exata" };
-
-    // Tenta alternar Rua <-> Avenida (ex: "Rua Mirassolândia" -> "Avenida Mirassolândia")
     let ruaAlt = "";
     if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
     else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
 
+    // 1. Tenta Photon (Komoot) primeiro (rápido e ótimo para interpolação de números no Brasil)
+    const qPhoton1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+    let resPhoton = await consultarPhoton(qPhoton1, numStr);
+    if (resPhoton && resPhoton.temNumeroExato) {
+      return { ...resPhoton, precisao: "exata" };
+    }
+    if (!resPhoton && ruaAlt) {
+      const qPhotonAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
+      resPhoton = await consultarPhoton(qPhotonAlt, numStr);
+      if (resPhoton && resPhoton.temNumeroExato) {
+        return { ...resPhoton, precisao: "exata" };
+      }
+    }
+
+    // 2. Busca estruturada no Nominatim (street + city)
+    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+    let res = await consultarNominatim(c1);
+    if (res && res.temNumeroExato) return { ...res, precisao: "exata" };
+
     if (ruaAlt) {
       await sleep(1050);
       const cAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
-      res = await consultarNominatim(cAlt);
-      if (res) return { ...res, precisao: "exata" };
+      const resAlt = await consultarNominatim(cAlt);
+      if (resAlt && resAlt.temNumeroExato) return { ...resAlt, precisao: "exata" };
+      if (!res && resAlt) res = resAlt;
     }
 
-    if (bairroNorm) {
+    if (bairroNorm && (!res || !res.temNumeroExato)) {
       await sleep(1050);
-      res = await consultarNominatim(`${ruaNorm}, ${cidade}`);
-      if (res) return { ...res, precisao: "exata" };
+      const resSemBairro = await consultarNominatim(`${ruaNorm}, ${cidade}`);
+      if (resSemBairro && resSemBairro.temNumeroExato) return { ...resSemBairro, precisao: "exata" };
+      if (!res && resSemBairro) res = resSemBairro;
     }
 
+    // Se algum dos dois encontrou a via exata (mesmo sem house_number cadastrado), retorna o melhor ponto
+    if (resPhoton) return { ...resPhoton, precisao: numStr ? "via" : "exata" };
+    if (res) return { ...res, precisao: numStr ? "via" : "exata" };
+
+    // 3. Fallback: nome da rua sem número
     if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
       await sleep(1050);
       res = await consultarNominatim(`${semNumero}, ${cidade}`);
       if (res) return { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
     }
 
+    // 4. Fallback: centro do bairro
     if (bairroNorm) {
       await sleep(1050);
       res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
@@ -1857,12 +1914,9 @@
 
       for (let i = 0; i < pendentes.length; i += tamanhoLote) {
         const chunk = pendentes.slice(i, i + tamanhoLote);
-        const coords = chunk.map(p => {
-          const usarTxt = !p.lat || !p.lon || p.precisaoGps === "via" || p.precisaoGps === "bairro";
-          return !usarTxt
-            ? `${p.lat},${p.lon}`
-            : encodeURIComponent(p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`);
-        });
+        const coords = chunk.map(p => encodeURIComponent(
+          p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`
+        ));
         const destinoFinal = coords[coords.length - 1];
         const waypoints = coords.slice(0, -1).join("|");
 
@@ -1883,13 +1937,10 @@
 
       const prox = pendentes[0];
       const proxNum = prox.ordem || prox.temp;
-      const proxUsarTxt = !prox.lat || !prox.lon || prox.precisaoGps === "via" || prox.precisaoGps === "bairro";
       const proxQuery = encodeURIComponent(
         prox.bairro ? `${prox.endereco}, ${prox.bairro}, ${prox.cidade}` : `${prox.endereco}, ${prox.cidade}`
       );
-      const urlProxWaze = !proxUsarTxt
-        ? `https://waze.com/ul?ll=${prox.lat},${prox.lon}&navigate=yes`
-        : `https://waze.com/ul?q=${proxQuery}&navigate=yes`;
+      const urlProxWaze = `https://waze.com/ul?q=${proxQuery}&navigate=yes`;
 
       divWaze.innerHTML = `<a class="btn" href="${urlProxWaze}" target="_blank" style="text-decoration:none; background:#33ccff; color:#0d1117; font-size:0.88rem;">🚗 Waze: Ir para Próxima (#${proxNum} - ${prox.endereco})</a>`;
     } else {
@@ -1907,18 +1958,12 @@
       const titulo = p.entregue ? `✅ Entregue (${info.sigla})` : `#${num} - ${info.sigla} ${info.icone}`;
       const query = encodeURIComponent(`${p.endereco}, ${p.cidade}`);
 
-      const usarTextoNaNavegacao = !p.lat || !p.lon || p.precisaoGps === "via" || p.precisaoGps === "bairro";
       const queryCompleta = encodeURIComponent(
         p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`
       );
 
-      const urlWaze = !usarTextoNaNavegacao
-        ? `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`
-        : `https://waze.com/ul?q=${queryCompleta}&navigate=yes`;
-
-      const urlMaps = !usarTextoNaNavegacao
-        ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`
-        : `https://www.google.com/maps/dir/?api=1&destination=${queryCompleta}`;
+      const urlWaze = `https://waze.com/ul?q=${queryCompleta}&navigate=yes`;
+      const urlMaps = `https://www.google.com/maps/dir/?api=1&destination=${queryCompleta}`;
 
       let trechoBadge = "";
       if (p.kmTrecho !== null && p.kmTrecho !== undefined && !p.entregue) {
@@ -2044,8 +2089,9 @@
         iconAnchor: [14, 14]
       });
 
-      const urlWaze = `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`;
-      const urlMaps = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
+      const qPop = encodeURIComponent(p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`);
+      const urlWaze = `https://waze.com/ul?q=${qPop}&navigate=yes`;
+      const urlMaps = `https://www.google.com/maps/dir/?api=1&destination=${qPop}`;
       const kmInfo = (p.kmTrecho !== null && p.kmTrecho !== undefined)
         ? `<br><span style="color:#1f6feb; font-size:11px; font-weight:bold;">📏 +${p.kmTrecho.toFixed(1).replace(".", ",")} km</span>`
         : "";
@@ -2094,9 +2140,11 @@
       const num = p.ordem || p.temp;
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const nome = `#${num} - ${info.sigla} (${p.endereco})`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const endCompleto = (p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`).replace(/&/g, "&amp;").replace(/</g, "&lt;");
       const desc = `${p.plataforma} - Bairro: ${p.bairro || ""}`.replace(/&/g, "&amp;").replace(/</g, "&lt;");
       return `    <Placemark>
       <name>${nome}</name>
+      <address>${endCompleto}</address>
       <description>${desc}</description>
       <Point><coordinates>${p.lon},${p.lat},0</coordinates></Point>
     </Placemark>`;
