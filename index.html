@@ -1287,10 +1287,26 @@
     return null;
   }
 
+  const geoCacheLocal = JSON.parse(localStorage.getItem("rot_geocache") || "{}");
+  function salvarGeoCache(chave, valor) {
+    if (!valor || !valor.lat) return;
+    geoCacheLocal[chave] = valor;
+    try { localStorage.setItem("rot_geocache", JSON.stringify(geoCacheLocal)); } catch (e) {}
+  }
+
   async function buscarGPS(enderecoCompleto, rua = "", bairro = "", cidade = "") {
+    const cacheKey = `${rua}|${bairro}|${cidade}`.toLowerCase().trim();
+    if (geoCacheLocal[cacheKey]) {
+      return { ...geoCacheLocal[cacheKey], fromCache: true };
+    }
+
     if (!rua) {
-      const resSimples = await consultarNominatim(normalizarVia(enderecoCompleto));
-      return resSimples ? { ...resSimples, precisao: "exata" } : { lat: null, lon: null, precisao: "nenhuma" };
+      const qSimples = normalizarVia(enderecoCompleto);
+      let resSimples = await consultarPhoton(qSimples);
+      if (!resSimples) resSimples = await consultarNominatim(qSimples);
+      const out = resSimples ? { ...resSimples, precisao: "exata" } : { lat: null, lon: null, precisao: "nenhuma" };
+      salvarGeoCache(cacheKey, out);
+      return out;
     }
 
     const ruaNorm = normalizarVia(rua);
@@ -1298,62 +1314,65 @@
     const matchNum = ruaNorm.match(/[,\s]+(\d+)\s*$/);
     const numStr = matchNum ? matchNum[1] : "";
     const semNumero = ruaNorm.replace(/,\s*\d+.*$/, "").replace(/\s+\d+.*$/, "").trim();
-    const cidadeApenas = cidade.split(",")[0].trim();
 
     let ruaAlt = "";
     if (/^Rua\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Rua\s+/i, "Avenida ");
     else if (/^Avenida\s+/i.test(ruaNorm)) ruaAlt = ruaNorm.replace(/^Avenida\s+/i, "Rua ");
 
-    // 1. Tenta Photon (Komoot) primeiro (rápido e ótimo para interpolação de números no Brasil)
+    // 1. Photon (Komoot) - ultra rápido (~150ms, sem pausa obrigatória)
     const qPhoton1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
     let resPhoton = await consultarPhoton(qPhoton1, numStr);
     if (resPhoton && resPhoton.temNumeroExato) {
-      return { ...resPhoton, precisao: "exata" };
+      const out = { ...resPhoton, precisao: "exata" };
+      salvarGeoCache(cacheKey, out);
+      return out;
     }
-    if (!resPhoton && ruaAlt) {
+
+    if (ruaAlt && (!resPhoton || !resPhoton.temNumeroExato)) {
       const qPhotonAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
-      resPhoton = await consultarPhoton(qPhotonAlt, numStr);
-      if (resPhoton && resPhoton.temNumeroExato) {
-        return { ...resPhoton, precisao: "exata" };
+      const resPhotonAlt = await consultarPhoton(qPhotonAlt, numStr);
+      if (resPhotonAlt && resPhotonAlt.temNumeroExato) {
+        const out = { ...resPhotonAlt, precisao: "exata" };
+        salvarGeoCache(cacheKey, out);
+        return out;
+      }
+      if (!resPhoton && resPhotonAlt) resPhoton = resPhotonAlt;
+    }
+
+    // Se o Photon já achou a via exata, retorna imediatamente sem travar no Nominatim!
+    if (resPhoton) {
+      const out = { ...resPhoton, precisao: numStr ? "via" : "exata" };
+      salvarGeoCache(cacheKey, out);
+      return out;
+    }
+
+    // 2. Só consulta Nominatim se o Photon não encontrou a via (máximo 1 consulta principal + 1 fallback)
+    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
+    let res = await consultarNominatim(c1);
+    if (res) {
+      const out = { ...res, precisao: res.temNumeroExato || !numStr ? "exata" : "via" };
+      salvarGeoCache(cacheKey, out);
+      return out;
+    }
+
+    if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
+      await sleep(600);
+      res = await consultarNominatim(`${semNumero}, ${cidade}`);
+      if (res) {
+        const out = { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
+        salvarGeoCache(cacheKey, out);
+        return out;
       }
     }
 
-    // 2. Busca estruturada no Nominatim (street + city)
-    const c1 = bairroNorm ? `${ruaNorm}, ${bairroNorm}, ${cidade}` : `${ruaNorm}, ${cidade}`;
-    let res = await consultarNominatim(c1);
-    if (res && res.temNumeroExato) return { ...res, precisao: "exata" };
-
-    if (ruaAlt) {
-      await sleep(1050);
-      const cAlt = bairroNorm ? `${ruaAlt}, ${bairroNorm}, ${cidade}` : `${ruaAlt}, ${cidade}`;
-      const resAlt = await consultarNominatim(cAlt);
-      if (resAlt && resAlt.temNumeroExato) return { ...resAlt, precisao: "exata" };
-      if (!res && resAlt) res = resAlt;
-    }
-
-    if (bairroNorm && (!res || !res.temNumeroExato)) {
-      await sleep(1050);
-      const resSemBairro = await consultarNominatim(`${ruaNorm}, ${cidade}`);
-      if (resSemBairro && resSemBairro.temNumeroExato) return { ...resSemBairro, precisao: "exata" };
-      if (!res && resSemBairro) res = resSemBairro;
-    }
-
-    // Se algum dos dois encontrou a via exata (mesmo sem house_number cadastrado), retorna o melhor ponto
-    if (resPhoton) return { ...resPhoton, precisao: numStr ? "via" : "exata" };
-    if (res) return { ...res, precisao: numStr ? "via" : "exata" };
-
-    // 3. Fallback: nome da rua sem número
-    if (semNumero && semNumero.toLowerCase() !== ruaNorm.toLowerCase()) {
-      await sleep(1050);
-      res = await consultarNominatim(`${semNumero}, ${cidade}`);
-      if (res) return { ...res, precisao: "via", ehComercioOSM: false, horarioOSM: "" };
-    }
-
-    // 4. Fallback: centro do bairro
     if (bairroNorm) {
-      await sleep(1050);
+      await sleep(600);
       res = await consultarNominatim(`${bairroNorm}, ${cidade}`);
-      if (res) return { ...res, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
+      if (res) {
+        const out = { ...res, precisao: "bairro", ehComercioOSM: false, horarioOSM: "" };
+        salvarGeoCache(cacheKey, out);
+        return out;
+      }
     }
 
     return { lat: null, lon: null, precisao: "nenhuma", ehComercioOSM: false, horarioOSM: "" };
@@ -1371,9 +1390,8 @@
       const cid = (item.cidade_uf || cidadePadrao).trim();
       const busca = bairro ? `${rua}, ${bairro}, ${cid}` : `${rua}, ${cid}`;
 
-      mostrarStatus(`📍 Buscando GPS (em camadas): ${rua}...`);
+      mostrarStatus(`📍 Localizando (${count + 1}/${itens.length}): ${rua}...`);
       const gps = await buscarGPS(busca, rua, bairro, cid);
-      await sleep(1050);
 
       let platFinal = platEscolhida;
       if (platEscolhida === "AUTO") {
@@ -1650,7 +1668,7 @@
           resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude });
         },
         () => resolve(null),
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 }
+        { enableHighAccuracy: false, timeout: 2500, maximumAge: 60000 }
       );
     });
   }
@@ -1682,7 +1700,7 @@
         const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=false`;
 
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 5000);
+        const tid = setTimeout(() => controller.abort(), 2500);
         const res = await fetch(url, { signal: controller.signal });
         clearTimeout(tid);
 
