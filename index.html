@@ -1532,63 +1532,110 @@
     return { lat: null, lon: null, precisao: "nenhuma", ehComercioOSM: false, horarioOSM: "" };
   }
 
-  // Processa em lotes paralelos (chunks de 5 endereços simultâneos) com deduplicação automática de paradas no mesmo endereço
+  function gerarChaveDeduplicacao(enderecoLimpo, cidade) {
+    const dec = decomporEndereco(enderecoLimpo);
+    const viaNorm = normalizarComparacao(dec.logradouro);
+    const numNorm = normalizarComparacao(dec.numero);
+    const cidNorm = normalizarComparacao((cidade || "").split(",")[0]);
+    return `${viaNorm}|${numNorm}|${cidNorm}`;
+  }
+
+  function atualizarTagVolumesComplemento(pacoteObj, novoTotal) {
+    const baseComp = String(pacoteObj.complemento || "")
+      .replace(/\s*•?\s*\(\d+\s*NFs\/Vols\)/gi, "")
+      .trim();
+    const tag = `(${novoTotal} NFs/Vols)`;
+    pacoteObj.complemento = baseComp ? `${baseComp} • ${tag}` : tag;
+  }
+
+  // Processa em lotes paralelos (chunks de 5 endereços simultâneos) com deduplicação automática antes do GPS
   async function adicionarListaExtraida(itens) {
     const cidadePadrao = document.getElementById("cidadeInput").value.trim() || "São José do Rio Preto, SP";
     const platEscolhida = document.getElementById("plataformaSelect").value;
     const validosBrutos = itens.filter(it => (it.logradouro_numero || "").trim());
     if (validosBrutos.length === 0) return 0;
 
-    // Pré-agrupa itens duplicados dentro do mesmo lote (ex.: notas com 2 páginas ou bonificações para o mesmo destino)
-    const itensUnicos = [];
-    let qtdAgrupados = 0;
-
-    for (const item of validosBrutos) {
-      const dec = decomporEndereco((item.logradouro_numero || "").trim());
-      const chaveNorm = normalizarComparacao(dec.enderecoLimpo);
-      if (!chaveNorm) continue;
-
-      const existenteNaLista = pacotes.find(p => normalizarComparacao(decomporEndereco(p.endereco).enderecoLimpo) === chaveNorm);
-      if (existenteNaLista) {
-        existenteNaLista.qtdVolumes = (existenteNaLista.qtdVolumes || 1) + 1;
-        existenteNaLista.complemento = [
-          existenteNaLista.complemento.replace(/\s*\(\d+\s*NFs\/Vols\)/g, "").trim(),
-          `(${existenteNaLista.qtdVolumes} NFs/Vols)`
-        ].filter(Boolean).join(" ");
-        qtdAgrupados++;
-        continue;
+    // Mapa dos pacotes já carregados na lista atual (não entregues)
+    const mapaExistentes = new Map();
+    for (const p of pacotes) {
+      if (p.entregue) continue;
+      const chave = gerarChaveDeduplicacao(p.endereco, p.cidade || cidadePadrao);
+      if (!mapaExistentes.has(chave)) {
+        mapaExistentes.set(chave, p);
       }
-
-      const existenteNoLote = itensUnicos.find(u => u._chaveNorm === chaveNorm);
-      if (existenteNoLote) {
-        existenteNoLote._qtdVolumes = (existenteNoLote._qtdVolumes || 1) + 1;
-        qtdAgrupados++;
-        continue;
-      }
-
-      itensUnicos.push({ ...item, _chaveNorm: chaveNorm, _qtdVolumes: 1 });
     }
 
-    if (itensUnicos.length === 0) {
+    // Deduplica dentro do próprio lote e contra os pacotes já existentes antes de buscar GPS
+    const itensUnicosParaGPS = [];
+    const mapaNovosLote = new Map();
+    let qtdUnificados = 0;
+
+    for (const item of validosBrutos) {
+      const ruaBruta = (item.logradouro_numero || "").trim();
+      const dec = decomporEndereco(ruaBruta);
+      const ruaLimpa = dec.enderecoLimpo;
+      const compItem = [dec.complemento, (item.complemento || "").trim()].filter(Boolean).join(" • ");
+      const cid = (item.cidade_uf || cidadePadrao).trim();
+      const chave = gerarChaveDeduplicacao(ruaLimpa, cid);
+
+      if (mapaExistentes.has(chave)) {
+        const existente = mapaExistentes.get(chave);
+        existente.qtdVolumes = (existente.qtdVolumes || 1) + 1;
+        if (compItem && !normalizarComparacao(existente.complemento || "").includes(normalizarComparacao(compItem))) {
+          const semTag = String(existente.complemento || "").replace(/\s*•?\s*\(\d+\s*NFs\/Vols\)/gi, "").trim();
+          existente.complemento = [semTag, compItem].filter(Boolean).join(" • ");
+        }
+        atualizarTagVolumesComplemento(existente, existente.qtdVolumes);
+        qtdUnificados++;
+      } else if (mapaNovosLote.has(chave)) {
+        const novoAgrupado = mapaNovosLote.get(chave);
+        novoAgrupado.qtdVolumes = (novoAgrupado.qtdVolumes || 1) + 1;
+        if (compItem && !normalizarComparacao(novoAgrupado.complemento || "").includes(normalizarComparacao(compItem))) {
+          novoAgrupado.complemento = [novoAgrupado.complemento, compItem].filter(Boolean).join(" • ");
+        }
+        if (item.eh_comercio) novoAgrupado.eh_comercio = true;
+        if (!novoAgrupado.horario_funcionamento && item.horario_funcionamento) {
+          novoAgrupado.horario_funcionamento = item.horario_funcionamento;
+        }
+        qtdUnificados++;
+      } else {
+        const registroNovo = {
+          ...item,
+          logradouro_numero: ruaLimpa,
+          ruaBrutaOriginal: ruaBruta,
+          complemento: compItem,
+          cidade_uf: cid,
+          qtdVolumes: 1
+        };
+        mapaNovosLote.set(chave, registroNovo);
+        itensUnicosParaGPS.push(registroNovo);
+      }
+    }
+
+    if (itensUnicosParaGPS.length === 0) {
       salvarPacotes();
       renderizarLista();
-      return 0;
+      return qtdUnificados;
     }
 
     const TAMANHO_LOTE = 5;
-    let processados = 0;
+    let processados = qtdUnificados;
 
-    for (let i = 0; i < itensUnicos.length; i += TAMANHO_LOTE) {
-      const lote = itensUnicos.slice(i, i + TAMANHO_LOTE);
-      const fimLote = Math.min(i + TAMANHO_LOTE, itensUnicos.length);
-      mostrarStatus(`⚡ Localizando paradas únicas (${i + 1}–${fimLote} de ${itensUnicos.length})...`);
+    for (let i = 0; i < itensUnicosParaGPS.length; i += TAMANHO_LOTE) {
+      const lote = itensUnicosParaGPS.slice(i, i + TAMANHO_LOTE);
+      const fimLote = Math.min(i + TAMANHO_LOTE, itensUnicosParaGPS.length);
+      mostrarStatus(`⚡ Localizando em lote (${i + 1}–${fimLote} de ${itensUnicosParaGPS.length})...`);
 
       const resultadosLote = await Promise.all(lote.map(async (item) => {
-        const ruaBruta = (item.logradouro_numero || "").trim();
-        const dec = decomporEndereco(ruaBruta);
-        const ruaLimpa = dec.enderecoLimpo;
-        const tagVols = item._qtdVolumes > 1 ? `(${item._qtdVolumes} NFs/Vols)` : "";
-        const compExtra = [dec.complemento, (item.complemento || "").trim(), tagVols].filter(Boolean).join(" • ");
+        const ruaLimpa = item.logradouro_numero;
+        const ruaBruta = item.ruaBrutaOriginal || ruaLimpa;
+        let compExtra = (item.complemento || "").trim();
+        const qtdVol = item.qtdVolumes || 1;
+        if (qtdVol > 1) {
+          const tag = `(${qtdVol} NFs/Vols)`;
+          compExtra = compExtra ? `${compExtra} • ${tag}` : tag;
+        }
+
         const bairro = (item.bairro || "").trim();
         const cid = (item.cidade_uf || cidadePadrao).trim();
         const busca = bairro ? `${ruaLimpa}, ${bairro}, ${cid}` : `${ruaLimpa}, ${cid}`;
@@ -1610,6 +1657,7 @@
           plataforma: platFinal,
           endereco: ruaLimpa,
           complemento: compExtra,
+          qtdVolumes: qtdVol,
           bairro: bairro,
           cidade: cid,
           lat: gps.lat,
@@ -1617,7 +1665,6 @@
           precisaoGps: gps.precisao,
           ehComercio: ehComercioFinal,
           horarioFuncionamento: horarioFinal,
-          qtdVolumes: item._qtdVolumes || 1,
           ordem: null,
           entregue: false,
           kmTrecho: null
@@ -1636,7 +1683,7 @@
       renderizarLista();
 
       // Pausa curta entre lotes para manter o navegador responsivo e respeitar rate limits
-      if (fimLote < itensUnicos.length) {
+      if (fimLote < itensUnicosParaGPS.length) {
         await sleep(150);
       }
     }
@@ -1792,13 +1839,15 @@
         }
       } else if (nome.endsWith(".pdf")) {
         mostrarStatus(`📄 Lendo DANFE / Romaneio PDF (${i + 1}/${fileList.length}) com IA...`);
-        const prompt = `Analise este documento PDF (DANFE de Nota Fiscal ou romaneio de entregas) e extraia APENAS UMA entrada por Nota Fiscal única (número de NF-e distinto).
-        REGRAS OBRIGATÓRIAS:
-        1) PÁGINAS DE CONTINUAÇÃO: Muitas DANFEs ocupam 2 ou 3 páginas ("Folha 1/2", "Folha 2/2"). Quando a página seguinte tiver o mesmo número de NF-e ou mesmo destinatário em continuação de produtos, NÃO repita o endereço.
-        2) REGRA DE PRIORIDADE DE ENDEREÇO: Leia o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES" primeiro. Somente se houver endereço explícito de "LOCAL DE ENTREGA" diferente do cadastro, use-o. Caso contrário, use exclusivamente o endereço do quadro "DESTINATÁRIO / REMETENTE" (ignore sempre o emitente/remetente no topo da nota).
-        3) COMÉRCIO vs RESIDENCIAL: Verifique se o destinatário é empresa/comércio/clínica/fábrica/loja pelo nome ou CNPJ (eh_comercio: true apenas se for CNPJ/empresa; se for CPF/pessoa física ou "entrega residencial", eh_comercio: false) e extraia qualquer horário de funcionamento (ex: "08:00-18:00").
-        4) PLATAFORMA: Identifique pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
-        Retorne estritamente uma LISTA JSON (sem duplicatas):
+        const prompt = `Analise este documento PDF (DANFE de Nota Fiscal ou romaneio de entregas) e extraia o endereço real de entrega de cada nota.
+        REGRA DE CONTINUAÇÃO DE PÁGINAS (MUITO IMPORTANTE):
+        - Ignore completamente páginas de continuação de uma mesma Nota Fiscal (ex: "Folha 2/2", "Folha 2/3", "Folha 3/3", "Página 2 de 2" ou páginas que repitam o mesmo número de NF-e, chave de acesso ou destinatário da folha anterior) para não extrair o mesmo endereço duplicado. Extraia apenas 1 registro por NF-e/entrega única.
+        REGRA DE PRIORIDADE DE ENDEREÇO:
+        1) Leia sempre o quadro "DADOS ADICIONAIS / INFORMAÇÕES COMPLEMENTARES / OBSERVAÇÕES" primeiro. Se houver menção a "LOCAL DE ENTREGA", "ENTREGAR EM" ou um endereço diferente do cadastro, USE ESSE ENDEREÇO DA OBSERVAÇÃO e descarte o endereço de faturamento do quadro Destinatário.
+        2) Caso não exista endereço nas observações, use o endereço do quadro "DESTINATÁRIO / REMETENTE" (ignore sempre o emitente/remetente no topo da nota).
+        Verifique também se o destinatário é empresa/comércio/clínica/fábrica/loja pelo nome ou CNPJ (eh_comercio: true apenas se for CNPJ/empresa; se for CPF/pessoa física ou disser "entrega residencial", eh_comercio: false) e extraia qualquer horário de funcionamento ou janela de recebimento (ex: "08:00-18:00").
+        Identifique a plataforma pelo cabeçalho, transportadora ou códigos usando estritamente: "${listaPlats}".
+        Retorne estritamente uma LISTA JSON:
         [{"logradouro_numero": "Rua X, 100", "bairro": "Centro", "cidade_uf": "${cidadePadrao}", "plataforma_detectada": "Shopee", "eh_comercio": false, "horario_funcionamento": ""}]`;
 
         try {
