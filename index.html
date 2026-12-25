@@ -333,6 +333,18 @@
     margin-bottom: 6px;
   }
   .stop-badge { font-size: 1.15rem; font-weight: 800; }
+  .parada-pill {
+    display: inline-block;
+    background: rgba(210, 153, 34, 0.2);
+    color: #e3b341;
+    border: 1px solid rgba(210, 153, 34, 0.5);
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 800;
+    margin-left: 4px;
+    vertical-align: middle;
+  }
   .stop-address { font-size: 0.96rem; font-weight: 600; margin-bottom: 4px; }
   .stop-sub { font-size: 0.78rem; color: var(--muted); margin-bottom: 10px; }
   .trecho-tag {
@@ -590,8 +602,16 @@
           <select id="colCompSelect"></select>
         </div>
       </div>
-      <label>Qual coluna tem o BAIRRO? (Opcional)</label>
-      <select id="colBairroSelect"></select>
+      <div class="fin-grid-2" style="margin-bottom:0;">
+        <div>
+          <label>Coluna BAIRRO (Opcional):</label>
+          <select id="colBairroSelect"></select>
+        </div>
+        <div>
+          <label>Coluna PARADA (Opcional):</label>
+          <select id="colParadaSelect"></select>
+        </div>
+      </div>
       <button class="btn btn-accent" onclick="confirmarExcel()">📥 Importar Planilha Agora</button>
     </div>
   </div>
@@ -1575,12 +1595,14 @@
       const dec = decomporEndereco(ruaBruta);
       const ruaLimpa = dec.enderecoLimpo;
       const compItem = [dec.complemento, (item.complemento || "").trim()].filter(Boolean).join(" • ");
+      const paradaItem = String(item.parada_planilha || "").trim();
       const cid = (item.cidade_uf || cidadePadrao).trim();
       const chave = gerarChaveDeduplicacao(ruaLimpa, cid);
 
       if (mapaExistentes.has(chave)) {
         const existente = mapaExistentes.get(chave);
         existente.qtdVolumes = (existente.qtdVolumes || 1) + 1;
+        if (!existente.paradaPlanilha && paradaItem) existente.paradaPlanilha = paradaItem;
         if (compItem && !normalizarComparacao(existente.complemento || "").includes(normalizarComparacao(compItem))) {
           const semTag = String(existente.complemento || "").replace(/\s*•?\s*\(\d+\s*NFs\/Vols\)/gi, "").trim();
           existente.complemento = [semTag, compItem].filter(Boolean).join(" • ");
@@ -1590,6 +1612,7 @@
       } else if (mapaNovosLote.has(chave)) {
         const novoAgrupado = mapaNovosLote.get(chave);
         novoAgrupado.qtdVolumes = (novoAgrupado.qtdVolumes || 1) + 1;
+        if (!novoAgrupado.parada_planilha && paradaItem) novoAgrupado.parada_planilha = paradaItem;
         if (compItem && !normalizarComparacao(novoAgrupado.complemento || "").includes(normalizarComparacao(compItem))) {
           novoAgrupado.complemento = [novoAgrupado.complemento, compItem].filter(Boolean).join(" • ");
         }
@@ -1604,6 +1627,7 @@
           logradouro_numero: ruaLimpa,
           ruaBrutaOriginal: ruaBruta,
           complemento: compItem,
+          parada_planilha: paradaItem,
           cidade_uf: cid,
           qtdVolumes: 1
         };
@@ -1630,6 +1654,7 @@
         const ruaLimpa = item.logradouro_numero;
         const ruaBruta = item.ruaBrutaOriginal || ruaLimpa;
         let compExtra = (item.complemento || "").trim();
+        const paradaPlanilha = String(item.parada_planilha || "").trim();
         const qtdVol = item.qtdVolumes || 1;
         if (qtdVol > 1) {
           const tag = `(${qtdVol} NFs/Vols)`;
@@ -1657,6 +1682,7 @@
           plataforma: platFinal,
           endereco: ruaLimpa,
           complemento: compExtra,
+          paradaPlanilha: paradaPlanilha,
           qtdVolumes: qtdVol,
           bairro: bairro,
           cidade: cid,
@@ -1873,11 +1899,13 @@
         const selNum = document.getElementById("colNumSelect");
         const selComp = document.getElementById("colCompSelect");
         const selBai = document.getElementById("colBairroSelect");
+        const selParada = document.getElementById("colParadaSelect");
 
         selEnd.innerHTML = colunas.map(c => `<option value="${c}">${c}</option>`).join("");
         selNum.innerHTML = `<option value="">Já está no endereço</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
         selComp.innerHTML = `<option value="">Nenhum / Já incluso</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
         selBai.innerHTML = `<option value="">Nenhum</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
+        selParada.innerHTML = `<option value="">Nenhuma / Usar ordem da rota</option>` + colunas.map(c => `<option value="${c}">${c}</option>`).join("");
 
         // Auto-seleciona colunas comuns de planilhas de entrega
         colunas.forEach(c => {
@@ -1886,6 +1914,7 @@
           if (/^n[uú]m|numero|nro|number/.test(cl)) selNum.value = c;
           if (/compl|obs|refer[eê]ncia/.test(cl)) selComp.value = c;
           if (/bairro|distrito/.test(cl)) selBai.value = c;
+          if (/parada|stop|sequence|sequ[eê]ncia|^seq\b|ordem/.test(cl)) selParada.value = c;
         });
 
         document.getElementById("excelMapper").style.display = "block";
@@ -1904,11 +1933,13 @@
     const colNum = document.getElementById("colNumSelect")?.value || "";
     const colComp = document.getElementById("colCompSelect")?.value || "";
     const colBai = document.getElementById("colBairroSelect").value;
+    const colParada = document.getElementById("colParadaSelect")?.value || "";
 
     const itens = excelRowsCache.map(row => {
       const baseEnd = String(row[colEnd] || "").trim();
       const numVal = colNum ? String(row[colNum] || "").trim() : "";
       const compVal = colComp ? String(row[colComp] || "").trim() : "";
+      const paradaVal = colParada ? String(row[colParada] ?? "").trim() : "";
       const endJunto = (baseEnd && numVal && !/^(null|s\/?n)$/i.test(numVal))
         ? `${baseEnd}, ${numVal}`
         : baseEnd;
@@ -1916,6 +1947,7 @@
         logradouro_numero: endJunto,
         complemento: /^(null|none)$/i.test(compVal) ? "" : compVal,
         bairro: colBai ? String(row[colBai] || "").trim() : "",
+        parada_planilha: /^(null|none|undefined)$/i.test(paradaVal) ? "" : paradaVal,
         plataforma_detectada: "Outra"
       };
     });
@@ -2293,8 +2325,10 @@
     container.innerHTML = pacotes.map((p, idx) => {
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const num = p.ordem || p.temp;
-      const titulo = p.entregue ? `✅ Entregue (${info.sigla})` : `#${num} - ${info.sigla} ${info.icone}`;
-      const query = encodeURIComponent(`${p.endereco}, ${p.cidade}`);
+      const paradaCurta = p.paradaPlanilha ? ` <span class="parada-pill">P:${escaparXML(p.paradaPlanilha)}</span>` : "";
+      const titulo = p.entregue
+        ? `✅ Entregue (${info.sigla})${paradaCurta}`
+        : `#${num} - ${info.sigla}${paradaCurta} ${info.icone}`;
 
       const queryCompleta = encodeURIComponent(
         p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`
@@ -2336,6 +2370,7 @@
       const dupBadge = mesmoLocalAnterior
         ? `<div class="biz-tag" style="background:rgba(46,160,67,0.2); color:#56d364; border-color:rgba(46,160,67,0.45);">📦 Mesmo endereço da parada anterior</div>`
         : "";
+      const paradaSub = p.paradaPlanilha ? ` • Parada: ${escaparXML(p.paradaPlanilha)}` : "";
 
       return `
         <div class="stop-item ${p.entregue ? "done" : ""}">
@@ -2351,7 +2386,7 @@
           <div>${trechoBadge}${bizBadge}${dupBadge}</div>
           ${bizWarn}
           <div class="stop-address">${decCard.enderecoLimpo}${compMostrar ? ` <span style="color:#79c0ff; font-weight:500; font-size:0.86rem;">(${compMostrar})</span>` : ""}</div>
-          <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}</div>
+          <div class="stop-sub">${p.plataforma} • Bairro: ${p.bairro || "Não inf."} • Entrada: #${p.temp}${paradaSub}</div>
           ${avisoGps}
           <div class="nav-grid">
             <a class="nav-btn" href="${urlWaze}" target="_blank">🚗 Abrir no Waze</a>
@@ -2442,10 +2477,11 @@
       const kmInfo = (p.kmTrecho !== null && p.kmTrecho !== undefined)
         ? `<br><span style="color:#1f6feb; font-size:11px; font-weight:bold;">📏 +${p.kmTrecho.toFixed(1).replace(".", ",")} km</span>`
         : "";
+      const pPop = p.paradaPlanilha ? ` P:${escaparXML(p.paradaPlanilha)}` : "";
 
       const popupHtml = `
         <div style="color:#111; font-family:sans-serif; min-width:170px;">
-          <strong>#${num} - ${info.sigla}</strong>${kmInfo}<br>
+          <strong>#${num} - ${info.sigla}${pPop}</strong>${kmInfo}<br>
           <span style="font-size:12px;">${p.endereco}</span><br><br>
           <a href="${urlWaze}" target="_blank" style="display:inline-block; background:#33ccff; color:#000; padding:5px 8px; border-radius:5px; text-decoration:none; font-weight:bold; font-size:12px; margin-right:4px;">🚗 Waze</a>
           <a href="${urlMaps}" target="_blank" style="display:inline-block; background:#1f6feb; color:#fff; padding:5px 8px; border-radius:5px; text-decoration:none; font-weight:bold; font-size:12px;">🗺️ Maps</a>
@@ -2488,9 +2524,10 @@
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const dec = decomporEndereco(p.endereco);
       const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
-      const nome = escaparXML(`#${num} - ${info.sigla} - ${dec.enderecoLimpo}`);
+      const pTag = p.paradaPlanilha ? ` P:${p.paradaPlanilha}` : "";
+      const nome = escaparXML(`#${num} - ${info.sigla}${pTag} - ${dec.enderecoLimpo}`);
       const endCompleto = escaparXML(p.bairro ? `${dec.enderecoLimpo}, ${p.bairro}, ${p.cidade}` : `${dec.enderecoLimpo}, ${p.cidade}`);
-      const desc = escaparXML([p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
+      const desc = escaparXML([p.paradaPlanilha ? `Parada: ${p.paradaPlanilha}` : "", p.plataforma, comp, p.bairro].filter(Boolean).join(" • "));
       return `    <Placemark>
       <name>${nome}</name>
       <address>${endCompleto}</address>
@@ -2540,6 +2577,7 @@ ${placemarks}
       const info = PLATAFORMAS[p.plataforma] || PLATAFORMAS["Outra"];
       const dec = decomporEndereco(p.endereco);
       const comp = [p.complemento, dec.complemento].filter(Boolean).join(" • ");
+      const paradaPlanilha = String(p.paradaPlanilha || "").trim();
 
       const ultimo = grupos[grupos.length - 1];
       const mesmaCoord = ultimo &&
@@ -2547,14 +2585,14 @@ ${placemarks}
         Math.abs(ultimo.lon - lon) < 0.00003;
 
       if (mesmaCoord) {
-        ultimo.itens.push({ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro });
+        ultimo.itens.push({ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro, paradaPlanilha });
       } else {
         grupos.push({
           lat,
           lon,
           enderecoBase: dec.enderecoLimpo,
           bairro: p.bairro || "",
-          itens: [{ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro }]
+          itens: [{ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro, paradaPlanilha }]
         });
       }
     }
@@ -2639,15 +2677,18 @@ ${placemarks}
       '  </metadata>'
     ];
 
-    // 1. Waypoints (Pinos das entregas com numeração padronizada #01, #02...)
+    // 1. Waypoints (Pinos das entregas com numeração padronizada #01, #02... e P:XX)
     grupos.forEach(g => {
       const numsFmt = g.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
       const siglas = [...new Set(g.itens.map(it => it.sigla))].join("/");
+      const paradasUnicas = [...new Set(g.itens.map(it => it.paradaPlanilha).filter(Boolean))];
+      const paradaTag = paradasUnicas.length > 0 ? ` P:${paradasUnicas.join("+")}` : "";
       const qtdTag = g.itens.length > 1 ? ` (${g.itens.length} pcts)` : "";
-      const nome = escaparXML(`${numsFmt} - ${siglas}${qtdTag} - ${g.enderecoBase}`);
+      const nome = escaparXML(`${numsFmt} - ${siglas}${paradaTag}${qtdTag} - ${g.enderecoBase}`);
 
       const detalhesItens = g.itens.map(it => {
-        const tag = `#${formatarNumeroParada(it.num, totalParadas)} (${it.plataforma})`;
+        const pInfo = it.paradaPlanilha ? ` • P:${it.paradaPlanilha}` : "";
+        const tag = `#${formatarNumeroParada(it.num, totalParadas)}${pInfo} (${it.plataforma})`;
         return it.comp ? `${tag}: ${it.comp}` : tag;
       }).join(" | ");
       const desc = escaparXML([detalhesItens, g.bairro].filter(Boolean).join(" • "));
@@ -2674,7 +2715,9 @@ ${placemarks}
       } else {
         const numsFmt = pt.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
         const siglas = [...new Set(pt.itens.map(it => it.sigla))].join("/");
-        const nome = escaparXML(`${numsFmt} - ${siglas} - ${pt.enderecoBase}`);
+        const paradasUnicas = [...new Set(pt.itens.map(it => it.paradaPlanilha).filter(Boolean))];
+        const paradaTag = paradasUnicas.length > 0 ? ` P:${paradasUnicas.join("+")}` : "";
+        const nome = escaparXML(`${numsFmt} - ${siglas}${paradaTag} - ${pt.enderecoBase}`);
         partes.push(`    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}"><name>${nome}</name></rtept>`);
       }
     });
