@@ -2307,20 +2307,15 @@
           ? `${Number(p.lat).toFixed(6)},${Number(p.lon).toFixed(6)}`
           : encodeURIComponent(p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`);
 
-        const pontos = chunk.map(formatarPonto);
-        const destinoFinal = pontos[pontos.length - 1];
-        const waypoints = pontos.slice(0, -1).join("%7C");
-
-        let urlMultiMaps = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${destinoFinal}`;
+        const pontosRota = [];
         if (i === 0 && pontoPartidaUsado && pontoPartidaUsado.lat) {
-          urlMultiMaps += `&origin=${Number(pontoPartidaUsado.lat).toFixed(6)},${Number(pontoPartidaUsado.lon).toFixed(6)}`;
+          pontosRota.push(`${Number(pontoPartidaUsado.lat).toFixed(6)},${Number(pontoPartidaUsado.lon).toFixed(6)}`);
         } else if (i > 0) {
-          const ant = pendentes[i - 1];
-          urlMultiMaps += `&origin=${formatarPonto(ant)}`;
+          pontosRota.push(formatarPonto(pendentes[i - 1]));
         }
-        if (waypoints) {
-          urlMultiMaps += `&waypoints=${waypoints}`;
-        }
+        chunk.forEach(p => pontosRota.push(formatarPonto(p)));
+
+        const urlMultiMaps = `https://www.google.com/maps/dir/${pontosRota.join("/")}`;
 
         const inicioNum = chunk[0].ordem || chunk[0].temp;
         const fimNum = chunk[chunk.length - 1].ordem || chunk[chunk.length - 1].temp;
