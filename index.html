@@ -2303,13 +2303,21 @@
 
       for (let i = 0; i < pendentes.length; i += tamanhoLote) {
         const chunk = pendentes.slice(i, i + tamanhoLote);
-        const coords = chunk.map(p => encodeURIComponent(
-          p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`
-        ));
-        const destinoFinal = coords[coords.length - 1];
-        const waypoints = coords.slice(0, -1).join("|");
+        const formatarPonto = (p) => (p.lat !== null && p.lon !== null)
+          ? `${Number(p.lat).toFixed(6)},${Number(p.lon).toFixed(6)}`
+          : encodeURIComponent(p.bairro ? `${p.endereco}, ${p.bairro}, ${p.cidade}` : `${p.endereco}, ${p.cidade}`);
 
-        let urlMultiMaps = `https://www.google.com/maps/dir/?api=1&destination=${destinoFinal}&travelmode=driving`;
+        const pontos = chunk.map(formatarPonto);
+        const destinoFinal = pontos[pontos.length - 1];
+        const waypoints = pontos.slice(0, -1).join("%7C");
+
+        let urlMultiMaps = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${destinoFinal}`;
+        if (i === 0 && pontoPartidaUsado && pontoPartidaUsado.lat) {
+          urlMultiMaps += `&origin=${Number(pontoPartidaUsado.lat).toFixed(6)},${Number(pontoPartidaUsado.lon).toFixed(6)}`;
+        } else if (i > 0) {
+          const ant = pendentes[i - 1];
+          urlMultiMaps += `&origin=${formatarPonto(ant)}`;
+        }
         if (waypoints) {
           urlMultiMaps += `&waypoints=${waypoints}`;
         }
