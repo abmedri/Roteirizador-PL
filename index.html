@@ -2584,19 +2584,44 @@ ${placemarks}
         Math.abs(ultimo.lat - lat) < 0.00003 &&
         Math.abs(ultimo.lon - lon) < 0.00003;
 
+      const itemInfo = {
+        num,
+        sigla: info.sigla,
+        plataforma: p.plataforma,
+        endereco: dec.enderecoLimpo,
+        logradouro: dec.logradouro,
+        numero: dec.numero || "S/N",
+        comp,
+        bairro: p.bairro,
+        paradaPlanilha
+      };
+
       if (mesmaCoord) {
-        ultimo.itens.push({ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro, paradaPlanilha });
+        ultimo.itens.push(itemInfo);
       } else {
         grupos.push({
           lat,
           lon,
           enderecoBase: dec.enderecoLimpo,
+          logradouroBase: dec.logradouro,
           bairro: p.bairro || "",
-          itens: [{ num, sigla: info.sigla, plataforma: p.plataforma, endereco: dec.enderecoLimpo, comp, bairro: p.bairro, paradaPlanilha }]
+          itens: [itemInfo]
         });
       }
     }
     return grupos;
+  }
+
+  function montarNomeGrupoGPX(g, totalParadas) {
+    const numsFmt = g.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
+    const qtdTag = g.itens.length > 1 ? ` (${g.itens.length} pcts)` : "";
+
+    const resumoParadasNums = g.itens.map(it => {
+      const pPrefix = it.paradaPlanilha ? `P:${it.paradaPlanilha}-` : "";
+      return `${pPrefix}N${it.numero}`;
+    }).join(" / ");
+
+    return `${numsFmt}${qtdTag} - ${g.logradouroBase} | ${resumoParadasNums}`;
   }
 
   async function obterGeometriaRuasOSRM(pontos) {
@@ -2677,21 +2702,19 @@ ${placemarks}
       '  </metadata>'
     ];
 
-    // 1. Waypoints (Pinos das entregas com numeração padronizada #01, #02... e P:XX)
+    // 1. Waypoints (Pinos das entregas com P:XX-NXXXX no <name> e detalhes por linha no <desc>)
     grupos.forEach(g => {
-      const numsFmt = g.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
-      const siglas = [...new Set(g.itens.map(it => it.sigla))].join("/");
-      const paradasUnicas = [...new Set(g.itens.map(it => it.paradaPlanilha).filter(Boolean))];
-      const paradaTag = paradasUnicas.length > 0 ? ` P:${paradasUnicas.join("+")}` : "";
-      const qtdTag = g.itens.length > 1 ? ` (${g.itens.length} pcts)` : "";
-      const nome = escaparXML(`${numsFmt} - ${siglas}${paradaTag}${qtdTag} - ${g.enderecoBase}`);
+      const nome = escaparXML(montarNomeGrupoGPX(g, totalParadas));
 
-      const detalhesItens = g.itens.map(it => {
-        const pInfo = it.paradaPlanilha ? ` • P:${it.paradaPlanilha}` : "";
-        const tag = `#${formatarNumeroParada(it.num, totalParadas)}${pInfo} (${it.plataforma})`;
-        return it.comp ? `${tag}: ${it.comp}` : tag;
-      }).join(" | ");
-      const desc = escaparXML([detalhesItens, g.bairro].filter(Boolean).join(" • "));
+      const linhasDesc = g.itens.map(it => {
+        const pInfo = it.paradaPlanilha ? `P:${it.paradaPlanilha}` : `#${formatarNumeroParada(it.num, totalParadas)}`;
+        const extra = it.comp ? ` (${it.comp})` : "";
+        return `${pInfo} - Nº ${it.numero}${extra}`;
+      });
+      if (g.bairro) {
+        linhasDesc.push(`Bairro: ${g.bairro}`);
+      }
+      const desc = escaparXML(linhasDesc.join("\n"));
 
       partes.push(`  <wpt lat="${g.lat.toFixed(6)}" lon="${g.lon.toFixed(6)}">`);
       partes.push(`    <name>${nome}</name>`);
@@ -2713,11 +2736,7 @@ ${placemarks}
       if (pt.isStart) {
         partes.push(`    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}"><name>00 - Ponto de Partida</name><sym>Flag, Green</sym></rtept>`);
       } else {
-        const numsFmt = pt.itens.map(it => `#${formatarNumeroParada(it.num, totalParadas)}`).join("+");
-        const siglas = [...new Set(pt.itens.map(it => it.sigla))].join("/");
-        const paradasUnicas = [...new Set(pt.itens.map(it => it.paradaPlanilha).filter(Boolean))];
-        const paradaTag = paradasUnicas.length > 0 ? ` P:${paradasUnicas.join("+")}` : "";
-        const nome = escaparXML(`${numsFmt} - ${siglas}${paradaTag} - ${pt.enderecoBase}`);
+        const nome = escaparXML(montarNomeGrupoGPX(pt, totalParadas));
         partes.push(`    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}"><name>${nome}</name></rtept>`);
       }
     });
