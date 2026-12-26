@@ -1538,6 +1538,25 @@
       return out;
     }
 
+    // 2b. Tenta sem títulos (Doutor, Professor, Coronel, etc.) antes de cair para o centro do bairro
+    const semTitulo = semNumero
+      .replace(/^(rua|avenida|alameda|travessa|pra[cç]a|rodovia|estrada)\s+/i, "")
+      .replace(/^(doutor|dr\.?|professor|prof\.?|professora|coronel|cel\.?|general|gen\.?|major|maj\.?|capit[aã]o|cap\.?|engenheiro|eng\.?|presidente|pres\.?|s[aã]o|santo|santa|monsenhor|frei|padre|pe\.?|dona|dom|investigador\s+de\s+pol[ií]cia)\s+/i, "")
+      .trim();
+
+    if (semTitulo && semTitulo.length > 3 && semTitulo.toLowerCase() !== semNumero.toLowerCase()) {
+      const qSemTitulo = numStr ? `${semTitulo}, ${numStr}, ${cidade}` : `${semTitulo}, ${cidade}`;
+      let resSemTitulo = await consultarPhoton(qSemTitulo, numStr, semTitulo, cidade);
+      if (!resSemTitulo) {
+        resSemTitulo = await consultarNominatim(`${semTitulo}, ${cidade}`);
+      }
+      if (resSemTitulo) {
+        const out = { ...resSemTitulo, precisao: resSemTitulo.temNumeroExato ? "exata" : "via" };
+        salvarGeoCache(cacheKey, out);
+        return out;
+      }
+    }
+
     // 3. Último recurso: centro do bairro
     if (bairroNorm) {
       const resBairro = await consultarPhoton(`${bairroNorm}, ${cidade}`, "", bairroNorm, cidade)
@@ -2584,6 +2603,7 @@ ${placemarks}
         Math.abs(ultimo.lat - lat) < 0.00003 &&
         Math.abs(ultimo.lon - lon) < 0.00003;
 
+      const precisaoGps = p.precisaoGps || "";
       const itemInfo = {
         num,
         sigla: info.sigla,
@@ -2593,10 +2613,13 @@ ${placemarks}
         numero: dec.numero || "S/N",
         comp,
         bairro: p.bairro,
-        paradaPlanilha
+        paradaPlanilha,
+        precisaoGps
       };
 
-      if (mesmaCoord) {
+      if (mesmaCoord && precisaoGps !== "bairro" && ultimo.precisaoBase !== "bairro") {
+        ultimo.itens.push(itemInfo);
+      } else if (mesmaCoord && precisaoGps === "bairro" && ultimo.precisaoBase === "bairro" && ultimo.logradouroBase.toLowerCase() === dec.logradouro.toLowerCase()) {
         ultimo.itens.push(itemInfo);
       } else {
         grupos.push({
@@ -2605,6 +2628,7 @@ ${placemarks}
           enderecoBase: dec.enderecoLimpo,
           logradouroBase: dec.logradouro,
           bairro: p.bairro || "",
+          precisaoBase: precisaoGps,
           itens: [itemInfo]
         });
       }
@@ -2621,7 +2645,8 @@ ${placemarks}
       return `${pPrefix}N${it.numero}`;
     }).join(" / ");
 
-    return `${numsFmt}${qtdTag} - ${g.logradouroBase} | ${resumoParadasNums}`;
+    const alertaBairro = g.precisaoBase === "bairro" ? "⚠️ [BAIRRO] " : "";
+    return `${alertaBairro}${numsFmt}${qtdTag} - ${g.logradouroBase} | ${resumoParadasNums}`;
   }
 
   async function obterGeometriaRuasOSRM(pontos) {
